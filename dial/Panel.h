@@ -11,6 +11,8 @@ static State state;
 static double animPos=0,animOpen=1,fluidTime=2.2;
 static BOOL animInit=NO;
 static NSTimer *animTimer;
+static int au05BatteryPct=-1;
+static BOOL au05Charging=NO;
 
 typedef struct {
     float time;
@@ -312,6 +314,10 @@ static void rgbOf(NSColor *c,CGFloat *r,CGFloat *g,CGFloat *b){
     label(selName,cy+3,cx,titleSize,[white colorWithAlphaComponent:.99],NSFontWeightBold);
     label(@"旋转切换 · 按下呼叫",cy-23,cx,10.8,[white colorWithAlphaComponent:.68],NSFontWeightRegular);
     label(message?:@"×  取消",cy-47,cx,11.2,[[accent blendedColorWithFraction:.50 ofColor:white] colorWithAlphaComponent:.86],NSFontWeightMedium);
+    if(au05BatteryPct>=0){
+        NSString *bat=au05Charging?[NSString stringWithFormat:@"AU05 · 充电 %d%%",au05BatteryPct]:[NSString stringWithFormat:@"AU05 · %d%%",au05BatteryPct];
+        label(bat,cy-68,cx,9.6,[white colorWithAlphaComponent:.54],NSFontWeightMedium);
+    }
     [NSGraphicsContext restoreGraphicsState];
 
     // 3. Six Floating App Icons with True Apple Dock Magnification

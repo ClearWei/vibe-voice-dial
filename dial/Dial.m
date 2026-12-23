@@ -7,6 +7,183 @@
 
 static NSString *base(void){return [NSHomeDirectory() stringByAppendingPathComponent:@"Library/Application Support/VibeVoice/Dial"];}
 #import "CallScan.h"
+#import "AU05HID.h"
+static NSTimer *breathWatchTimer=nil;
+static BOOL fastVerifyCachedCall(void);
+static BOOL focusAndReturnElectron(id button);
+static BOOL focusAndSpaceElectron(id button);
+static void cacheLiveCall(Call c);
+static void watchMuseAutoConfirm(void);
+static void activateSkydiveVoice(void);
+static void stopBreathWatch(void){[breathWatchTimer invalidate];breathWatchTimer=nil;}
+static void startBreathWatch(void){
+    if(breathWatchTimer)return;
+    breathWatchTimer=[NSTimer scheduledTimerWithTimeInterval:2.5 repeats:YES block:^(NSTimer * __unused t){
+        if(!fastVerifyCachedCall()){/* clearCachedCall() stops timer & restores LED */}
+    }];
+}
+static NSDictionary *loadUserConfig(void){
+    NSString *p=[NSHomeDirectory() stringByAppendingPathComponent:@".config/vibe-voice-dial/config.json"];
+    NSData *d=[NSData dataWithContentsOfFile:p];
+    if(!d)return @{};
+    id obj=[NSJSONSerialization JSONObjectWithData:d options:0 error:nil];
+    return [obj isKindOfClass:NSDictionary.class]?obj:@{};
+}
+static id jarvisChat(void);
+static id jarvisChatCallButton(id window);
+static id jarvisDot(id spot);
+static NSArray *jarvisControls(id window);
+static BOOL pressStartButtonNative(id btn){
+    if(!btn||![ax(btn,@"AXEnabled") isEqual:@YES])return NO;
+    if(AXUIElementPerformAction((__bridge AXUIElementRef)btn,kAXPressAction)==kAXErrorSuccess)return YES;
+    return focusAndReturnElectron(btn)||focusAndSpaceElectron(btn);
+}
+static void startGrokNative(void){
+    [NSWorkspace.sharedWorkspace openURL:[NSURL fileURLWithPath:@"/Applications/Grok Bot.app"]];
+    display(@"Grok Bot · 正在发起语音…");
+    __block int tries=0;
+    __block BOOL openedMenu=NO;
+    NSTimer *t=[NSTimer scheduledTimerWithTimeInterval:0.35 repeats:YES block:^(NSTimer *timer){
+        if(++tries>28){
+            [timer invalidate];
+            display(@"Grok Bot · 未找到发起语音键，请打开主聊天");
+            return;
+        }
+        BOOL amb=NO;readFailed=NO;
+        id proc=app(@"Grok",&amb);
+        if(amb||!proc)return;
+        NSArray *wins=ax(proc,@"AXWindows");
+        if((!wins||!wins.count)&&!openedMenu){
+            id extra=ax(proc,@"AXExtrasMenuBar");
+            for(id item in items(extra,@"AXMenuBarItem")){
+                AXUIElementPerformAction((__bridge AXUIElementRef)item,kAXPressAction);
+                usleep(120000);
+                id openItem=unique(items(item,@"AXMenuItem"),@[@"打开 Grok Bot",@"Open Grok Bot"]);
+                if(openItem){
+                    openedMenu=YES;
+                    AXUIElementPerformAction((__bridge AXUIElementRef)openItem,kAXPressAction);
+                    break;
+                }
+            }
+            return;
+        }
+        for(id w in wins){
+            NSArray *b=buttons(w);
+            if(has(b,@"挂断")||has(b,@"Hang up")){
+                [timer invalidate];
+                Call live=probe();if(live>=Codex)cacheLiveCall(live);
+                display(@"Grok Bot · 已在通话中");
+                return;
+            }
+            id startBtn=unique(b,@[@"发起语音聊天",@"Start voice chat"]);
+            if(startBtn&&[ax(startBtn,@"AXEnabled") isEqual:@YES]){
+                [timer invalidate];
+                BOOL ok=pressStartButtonNative(startBtn);
+                display(ok?@"Grok Bot · 已发起语音":@"Grok Bot · 语音键未响应");
+                if(ok){
+                    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,700*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
+                        Call live=probe();if(live>=Codex)cacheLiveCall(live);
+                    });
+                }
+                return;
+            }
+        }
+    }];
+    (void)t;
+}
+static void startMuseNative(void){
+    watchMuseAutoConfirm();
+    [NSWorkspace.sharedWorkspace openURL:[NSURL fileURLWithPath:@"/Applications/Muse.app"]];
+    display(@"Muse · 正在发起语音…");
+    __block int tries=0;
+    NSTimer *t=[NSTimer scheduledTimerWithTimeInterval:0.35 repeats:YES block:^(NSTimer *timer){
+        if(++tries>28){[timer invalidate];return;}
+        BOOL amb=NO;readFailed=NO;
+        id proc=app(@"Muse",&amb);
+        if(amb||!proc)return;
+        for(id w in ax(proc,@"AXWindows")){
+            NSArray *b=buttons(w);
+            if(has(b,@"发起通话")||has(b,@"挂断"))return;
+            id callBtn=unique(b,@[@"呼叫助手",@"Call assistant"]);
+            if(callBtn&&[ax(callBtn,@"AXEnabled") isEqual:@YES]){
+                [timer invalidate];
+                BOOL ok=pressStartButtonNative(callBtn);
+                display(ok?@"Muse · 已请求呼叫，等待确认":@"Muse · 呼叫键未响应");
+                return;
+            }
+        }
+    }];
+    (void)t;
+}
+static void startSkydiveNative(void){
+    NSString *localSky=[NSHomeDirectory() stringByAppendingPathComponent:@".codex/skydive/Skydive.app"];
+    if([NSFileManager.defaultManager fileExistsAtPath:localSky]){
+        [NSWorkspace.sharedWorkspace openURL:[NSURL fileURLWithPath:localSky]];
+    }else{
+        [NSWorkspace.sharedWorkspace openURL:[NSURL URLWithString:@"codex://skydive"]];
+    }
+    display(@"Skydive · 正在开启语音…");
+    activateSkydiveVoice();
+}
+static void startJarvisNative(void){
+    readFailed=NO;
+    id chat=jarvisChat();
+    id directBtn=jarvisChatCallButton(chat);
+    if(directBtn&&!readFailed&&probe()==Idle){
+        BOOL ok=pressStartButtonNative(directBtn);
+        display(ok?@"Jarvis · 已发起通话":@"Jarvis · 发起通话键未响应");
+        return;
+    }
+    NSString *customUrl=loadUserConfig()[@"jarvisUrl"];
+    if([customUrl isKindOfClass:NSString.class]&&customUrl.length){
+        [NSWorkspace.sharedWorkspace openURL:[NSURL URLWithString:customUrl]];
+    }else{
+        NSString *spotPath=@"/Applications/ChatGPT.app/Contents/Resources/Spot.app";
+        if([NSFileManager.defaultManager fileExistsAtPath:spotPath]){
+            [NSWorkspace.sharedWorkspace openURL:[NSURL fileURLWithPath:spotPath]];
+        }
+    }
+    display(@"Jarvis · 正在打开语音面板…");
+    __block int tries=0;
+    __block BOOL openedDot=NO;
+    NSTimer *t=[NSTimer scheduledTimerWithTimeInterval:0.3 repeats:YES block:^(NSTimer *timer){
+        if(++tries>28){
+            [timer invalidate];
+            display(@"Jarvis · 未找到呼叫键，请查看 ChatGPT Dot 面板");
+            return;
+        }
+        readFailed=NO;
+        id chatNow=jarvisChat();
+        id db=jarvisChatCallButton(chatNow);
+        if(db&&!readFailed){
+            [timer invalidate];
+            BOOL ok=pressStartButtonNative(db);
+            display(ok?@"Jarvis · 已发起通话":@"Jarvis · 呼叫键未响应");
+            return;
+        }
+        BOOL amb=NO;
+        id spot=app(@"Jarvis",&amb);
+        if(amb||!spot||readFailed)return;
+        NSArray *wins=ax(spot,@"AXWindows");
+        if(wins.count==1){
+            NSArray *ctrl=jarvisControls(wins.firstObject);
+            if(ctrl){
+                [timer invalidate];
+                BOOL ok=pressStartButtonNative(ctrl.lastObject);
+                display(ok?@"Jarvis · 已按呼叫键":@"Jarvis · 呼叫键未响应");
+                return;
+            }
+        }
+        if((!wins||!wins.count)&&!openedDot){
+            id dot=jarvisDot(spot);
+            if(dot){
+                openedDot=YES;
+                AXUIElementPerformAction((__bridge AXUIElementRef)dot,kAXPressAction);
+            }
+        }
+    }];
+    (void)t;
+}
 static BOOL pressCodexStart(void){
     // Re-read the same control immediately before pressing: it may now be a stop button.
     id e=startControl,w=startWindow;
@@ -23,8 +200,10 @@ static BOOL pressCodexStart(void){
         AXUIElementPerformAction((__bridge AXUIElementRef)e,kAXPressAction)==kAXErrorSuccess;
 }
 static void logEvent(NSString *line){
-    NSString *path=[base() stringByAppendingPathComponent:@"events.log"];
+    NSString *dir=base();
     NSFileManager *fm=NSFileManager.defaultManager;
+    [fm createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:nil];
+    NSString *path=[dir stringByAppendingPathComponent:@"events.log"];
     NSDictionary *attrs=[fm attributesOfItemAtPath:path error:nil];
     NSString *entry=[NSString stringWithFormat:@"%@ %@\n",NSDate.date,line];
     if([attrs fileSize]>65536){[entry writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:nil];return;}
@@ -265,29 +444,10 @@ static BOOL startSelected(NSUUID *request,id<DialCallChannel> __autoreleasing *c
     *channel=nil;
     switch(state.selected){
         case Codex:return pressCodexStart();
-        case Jarvis:return launch(@"Jarvis-start.app");
-        case Skydive:{
-            BOOL ok=launch(@"Skydive-start.app");
-            if(ok)activateSkydiveVoice();
-            return ok;
-        }
-        case Grok:{
-            BOOL amb=NO;
-            if(!app(@"Grok",&amb)&&!amb){
-                waitThenLaunch(@"Grok",@"/Applications/Grok Bot.app",@"Grok-start.app",@[@"发起语音聊天",@"Start voice chat"]);
-                return YES;
-            }
-            return launch(@"Grok-start.app");
-        }
-        case Muse:{
-            BOOL amb=NO;
-            watchMuseAutoConfirm();
-            if(!app(@"Muse",&amb)&&!amb){
-                waitThenLaunch(@"Muse",@"/Applications/Muse.app",@"Muse-start.app",@[@"呼叫助手"]);
-                return YES;
-            }
-            return launch(@"Muse-start.app");
-        }
+        case Jarvis:startJarvisNative();return YES;
+        case Skydive:startSkydiveNative();return YES;
+        case Grok:startGrokNative();return YES;
+        case Muse:startMuseNative();return YES;
         case Antigravity:return pressAntigravityStart();
         default:return NO;
     }
@@ -322,46 +482,8 @@ static NSArray *museBaseline(void){
 }
 // A receipt can trigger a narrowly scoped start continuation, never control a call.
 static void feedback(NSArray *prior){
-    if(target==Antigravity){clearSession();return;}
-    if(target==Codex){clearSession();display(@"Codex · 已按语音键，请查看窗口");return;}
-    NSString *title=names[target],*tag=target==Grok?@"Grok":title;
-    display([title stringByAppendingString:@" · 已交给启动器"]);
-    watch=[NSTimer scheduledTimerWithTimeInterval:.4 repeats:YES block:^(NSTimer *timer){
-        if(timer!=watch)return;
-        if(museChoices){
-            if(!currentMuseOffer())closeMuseOffer();
-            else museObserved=now();
-            return;
-        }
-        NSDictionary *data=receipt();
-        NSString *line=data[@"line"];
-        NSString *code=[[line stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet] componentsSeparatedByString:@" "].lastObject;
-        NSString *ending=[NSString stringWithFormat:@" %@ start %@\n",tag,code];
-        BOOL fresh=code.length&&![code isEqual:@"dry-ready"]&&freshReceipt(line,ending,![baseline isEqual:data],began,[data[@"time"] timeIntervalSinceReferenceDate],wall());
-        if(!fresh&&now()<state.retryAfter)return;
-        NSString *msg=@"未确认接通，请查看助手";
-        if(fresh){
-            if(target==Jarvis&&([code isEqual:@"no-panel"]||[code isEqual:@"no-jarvis-control"])){
-                recoverJarvisPanel(data);return;
-            }
-            if(target==Muse&&[code isEqual:@"unverified"]&&offerMuse(prior,data))return;
-            if([code isEqual:@"started"]){
-                state.retryAfter=now()+1;
-                // Pre-warm live call handle cache once right after connect so the 1st mute/hangup hits the 3ms fast path.
-                dispatch_after(dispatch_time(DISPATCH_TIME_NOW,350*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
-                    Call liveNow=probe();
-                    if(liveNow>=Codex)cacheLiveCall(liveNow);
-                });
-            }
-            NSDictionary *tips=@{@"started":@"启动器报告已启动",@"busy":@"启动器忙或已有通话",
-                @"already-active":@"已有通话",@"needs-accessibility":@"启动器需要辅助功能授权",
-                @"unverified":@"未确认接通，请查看助手",@"no-jarvis-control":@"未找到 Jarvis 呼叫键",@"wrong-thread":@"未找到 Jarvis 聊天",@"no-muse-call-button":@"请返回 Muse 主聊天页"};
-            msg=tips[code]?:([code rangeOfCharacterFromSet:
-                [[NSCharacterSet characterSetWithCharactersInString:@"abcdefghijklmnopqrstuvwxyz-"] invertedSet]].location==NSNotFound&&code.length<=28?code:msg);
-        }
-        clearSession();
-        if(!state.visible)display([NSString stringWithFormat:@"%@ · %@",title,msg]);
-    }];
+    (void)prior;
+    clearSession();
 }
 static void handle(Input key){
     if(museInput(key))return;
@@ -454,8 +576,91 @@ static void handle(Input key){
         }
     }
 }
+static void au05OnInput(Input key){ handle(key); }
+static void au05Log(NSString *line){ logEvent(line); }
+static NSStatusItem *gStatusItem=nil;
+static NSMenuItem *gStatusLine=nil;
+static NSMenuItem *gBreathItem=nil;
+static NSMenuItem *gLoginItem=nil;
+static NSString *launchAgentPath(void){
+    return [NSHomeDirectory() stringByAppendingPathComponent:@"Library/LaunchAgents/local.clear.vibevoice.dial.plist"];
+}
+static BOOL loginItemEnabled(void){
+    return [NSFileManager.defaultManager fileExistsAtPath:launchAgentPath()];
+}
+static void updateStatusMenu(void){
+    if(!gStatusLine)return;
+    NSString *mode=au05IsStandalone()?@"独立直连":au05IsConnected()?@"兼容 Ulanzi":@"未连接";
+    if(au05BatteryPct>=0){
+        gStatusLine.title=[NSString stringWithFormat:@"AU05: %@ · %@%d%%",mode,au05Charging?@"充电 ":@"",au05BatteryPct];
+    }else{
+        gStatusLine.title=[NSString stringWithFormat:@"AU05: %@",mode];
+    }
+    if(gBreathItem)gBreathItem.state=gBreathingEnabled?NSControlStateValueOn:NSControlStateValueOff;
+    if(gLoginItem)gLoginItem.state=loginItemEnabled()?NSControlStateValueOn:NSControlStateValueOff;
+}
+static void au05OnStateChanged(void){
+    updateStatusMenu();
+    if(state.visible&&panel&&panel.visible)[panel.contentView setNeedsDisplay:YES];
+}
 @interface Delegate:NSObject<NSApplicationDelegate> @end
 @implementation Delegate
+-(void)applicationDidFinishLaunching:(NSNotification *)note{
+    (void)note;
+    BOOL noTakeover=[NSProcessInfo.processInfo.arguments containsObject:@"--no-hid-takeover"];
+    au05StartHID(noTakeover);
+    gStatusItem=[NSStatusBar.systemStatusBar statusItemWithLength:NSVariableStatusItemLength];
+    gStatusItem.button.title=@"✦";
+    gStatusItem.button.toolTip=@"VibeVoice Dial";
+    NSMenu *m=[NSMenu new];
+    NSMenuItem *hdr=[[NSMenuItem alloc] initWithTitle:@"VibeVoice Dial v11.0（单应用独立版）" action:nil keyEquivalent:@""];
+    hdr.enabled=NO;[m addItem:hdr];
+    gStatusLine=[[NSMenuItem alloc] initWithTitle:@"AU05: 探测中…" action:nil keyEquivalent:@""];
+    gStatusLine.enabled=NO;[m addItem:gStatusLine];
+    [m addItem:NSMenuItem.separatorItem];
+    [m addItemWithTitle:@"打开圆盘" action:@selector(openDial:) keyEquivalent:@""].target=self;
+    gBreathItem=[m addItemWithTitle:@"通话时旋钮光环呼吸" action:@selector(toggleBreath:) keyEquivalent:@""];
+    gBreathItem.target=self;
+    [m addItemWithTitle:@"辅助功能授权…" action:@selector(openAccess:) keyEquivalent:@""].target=self;
+    gLoginItem=[m addItemWithTitle:@"登录时自动启动" action:@selector(toggleLogin:) keyEquivalent:@""];
+    gLoginItem.target=self;
+    [m addItem:NSMenuItem.separatorItem];
+    [m addItemWithTitle:@"退出 VibeVoice Dial" action:@selector(quitApp:) keyEquivalent:@"q"].target=self;
+    gStatusItem.menu=m;
+    updateStatusMenu();
+}
+-(void)applicationWillTerminate:(NSNotification *)note{
+    (void)note;
+    stopBreathWatch();
+    au05StopHID();
+}
+-(void)openDial:(id)sender{(void)sender;state.visible=YES;display(nil);}
+-(void)toggleBreath:(id)sender{(void)sender;au05SetBreathingEnabled(!gBreathingEnabled);updateStatusMenu();}
+-(void)openAccess:(id)sender{
+    (void)sender;
+    AXIsProcessTrustedWithOptions((__bridge CFDictionaryRef)@{(__bridge NSString *)kAXTrustedCheckOptionPrompt:@YES});
+    [NSWorkspace.sharedWorkspace openURL:[NSURL URLWithString:@"x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"]];
+}
+-(void)toggleLogin:(id)sender{
+    (void)sender;
+    NSString *lp=launchAgentPath();
+    NSFileManager *fm=NSFileManager.defaultManager;
+    if([fm fileExistsAtPath:lp]){
+        [fm removeItemAtPath:lp error:nil];
+    }else{
+        [fm createDirectoryAtPath:lp.stringByDeletingLastPathComponent withIntermediateDirectories:YES attributes:nil error:nil];
+        NSString *exe=NSBundle.mainBundle.executablePath;
+        NSDictionary *plist=@{
+            @"Label":@"local.clear.vibevoice.dial",
+            @"ProgramArguments":@[exe],
+            @"RunAtLoad":@YES,
+            @"KeepAlive":@NO
+        };
+        [plist writeToFile:lp atomically:YES];
+    }
+    updateStatusMenu();
+}
+-(void)quitApp:(id)sender{(void)sender;[NSApp terminate:nil];}
 -(void)application:(NSApplication *)app openFiles:(NSArray *)files{
     for(NSString *file in files){
         if(![file.stringByDeletingLastPathComponent isEqual:base()]||![file.pathExtension isEqual:@"vvdialau05"])continue;
@@ -554,9 +759,19 @@ int main(int argc,char **argv){@autoreleasepool{
         printf("%s",report.UTF8String);
         [report writeToFile:[base() stringByAppendingPathComponent:@"probe.txt"] atomically:YES encoding:NSUTF8StringEncoding error:nil];return 0;
     }
+    if(argc==2&&!strcmp(argv[1],"--hid-probe")){
+        au05StartHID(YES);
+        CFRunLoopRunInMode(kCFRunLoopDefaultMode,1.5,false);
+        printf("hidConnected=%d standalone=%d studioRunning=%d battery=%d charging=%d lightsLoaded=%d origMode=%d origKnobType=%d\n",
+               au05IsConnected(),au05IsStandalone(),au05UlanziStudioRunning(),
+               au05BatteryPct,au05Charging,gLightsLoaded,gOrigLightMode,gOrigKnobWorkType);
+        au05StopHID();
+        return 0;
+    }
     if(argc>=2&&!strcmp(argv[1],"--preview")){
         state.visible=YES;
         if(argc>=4)state.selected=MAX(0,MIN(TargetCount-1,atoi(argv[3])));
+        if(argc>=5)au05BatteryPct=atoi(argv[4]);
         animPos=(double)state.selected;animOpen=1.0;animInit=YES;fluidTime=2.4;
         NSImage *img=[[NSImage alloc] initWithSize:NSMakeSize(580,580)];
         [img lockFocus];[[[Face alloc]initWithFrame:NSMakeRect(0,0,580,580)] drawRect:NSZeroRect];[img unlockFocus];

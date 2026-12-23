@@ -40,14 +40,21 @@ static BOOL currentUsable(Call c,Action action,id button){
         default:return NO;
     }
 }
+static void au05ApplyBreathing(BOOL active);
+static void startBreathWatch(void);
+static void stopBreathWatch(void);
 static Call cachedCall=Idle;
 static id cachedWindow,cachedStop,cachedMic,cachedSky,cachedGrokMenu;
 static void clearCachedCall(void){
     cachedCall=Idle;cachedWindow=cachedStop=cachedMic=cachedSky=cachedGrokMenu=nil;
+    stopBreathWatch();
+    au05ApplyBreathing(NO);
 }
 static void cacheLiveCall(Call c){
     if(c>=Codex&&c<TargetCount&&liveWindow&&liveStop){
         cachedCall=c;cachedWindow=liveWindow;cachedStop=liveStop;cachedMic=liveMic;cachedSky=skyButton;cachedGrokMenu=grokMenu;
+        au05ApplyBreathing(YES);
+        startBreathWatch();
     }else clearCachedCall();
 }
 static BOOL fastVerifyCachedCall(void){

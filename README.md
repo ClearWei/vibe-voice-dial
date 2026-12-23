@@ -1,26 +1,57 @@
-# VibeVoice Dial（Ulanzi AU05 六目标科幻语音圆盘）
+# VibeVoice Dial（Ulanzi AU05 六目标 3D 流体语音圆盘 · 单应用独立版）
 
-基于 **macOS Metal 3D 体积流体着色器（Siri 风光云）** 的硬件联动语音启动器，配合 **Ulanzi（优篮子）AU05 Vibe Key**（3 颗机械键 + 1 颗可按压滚花旋钮 + USB-C 无线接收器）实现一键呼出、旋转切换、静音/恢复与挂断控制。
+**只需 1 个 `.app`（`/Applications/VibeVoice Dial.app`）**，通过 macOS `IOKit HID` 直连 **Ulanzi（优篮子）AU05 Vibe Key**，**无需 `Ulanzi Studio`、无需 `GrokVoice.app` / `VibeVoice.app` / 任何额外启动器**，一键操控 6 大 AI 语音助手并支持**通话中旋钮光环呼吸灯**与**实时电量显示**。
 
 ![VibeVoice Dial Overview](docs/overview-au05.png)
 
 ## 宣传演示
 
-- **高清宣传视频（19 秒，含硬件联动 + 六目标轮转 + 一键安装）**：[`docs/demo.mp4`](docs/demo.mp4)（也可在 Release 附件中下载）
-- **动态预览**：
+- **高清宣传视频（19 秒，无声 MP4）**：[demo.mp4](https://github.com/ClearWei/vibe-voice-dial/releases/download/v11.0/demo.mp4)（仓库内 `docs/demo.mp4`）
+- **高清动态预览（960px / 15fps / 256 色）**：
 
 ![VibeVoice Dial Demo](docs/demo-hq.gif)
+
+## v11.0 重大升级：真正「一个 App 搞定一切」
+
+- **单一应用（`/Applications/VibeVoice Dial.app`）**：彻底合并移除旧版 `GrokVoice.app`、`VibeVoice.app` 以及 8 个 AppleScript 启动器，直接装进 `/Applications/`，系统「辅助功能」一眼可见。
+- **直连 AU05 HID，摆脱 `Ulanzi Studio`（`dial/AU05HID.h`）**：
+  - 直连 `0xFFF1:0x00DD`（`0xFFFC` 通道，Report ID `0x55`，TEA 加密），退出 `Ulanzi Studio` 后 1~2 秒自动握手接管全部 6 个硬件输入，退出应用时自动 `hand_back` 交还控制权。
+  - 若你仍同时开着 `Ulanzi Studio`，会自动切到**兼容模式**（不抢按键，仍提供电量显示与通话呼吸灯）。
+- **通话中旋钮光环呼吸灯**：检测到通话时自动把 AU05 旋钮光环（`LED[3]`）切为呼吸模式，挂断后自动恢复原来的灯光模式和亮度（菜单栏可一键开关）。
+- **实时电量显示**：圆盘中心与菜单栏 `✦` 菜单均实时显示 AU05 电量百分比及充电状态。
+- **菜单栏控制中心（`✦`）**：查看 AU05 连接模式与电量、打开圆盘、开关通话呼吸灯、跳转辅助功能授权、一键切换开机自启。
+
+## 一键安装（macOS，无需 Xcode）
+
+### 方式一：终端一行命令（推荐）
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/ClearWei/vibe-voice-dial/main/installer/install.sh | bash
+```
+
+### 方式二：下载 Release 安装包双击安装
+
+1. 前往 [Releases](https://github.com/ClearWei/vibe-voice-dial/releases/latest) 下载 `VibeVoice-Dial-Installer-v11.0-macOS.zip`。
+2. 解压后双击 **`一键安装.command`**，会自动把 **`VibeVoice Dial.app`** 装进 `/Applications/` 并高亮打开。
+3. 在「系统设置 → 隐私与安全性 → 辅助功能」勾选 **`VibeVoice Dial.app`**。
+4. 退出 `Ulanzi Studio`（若有运行），按 AU05 旋钮即可直接呼出圆盘！
+
+> *如需为 Jarvis 指定自定义 ChatGPT Dot 链接，可在 `~/.config/vibe-voice-dial/config.json` 写入 `{"jarvisUrl": "https://chatgpt.com/dots?id=你的ID"}`；公开仓库与安装包不包含任何个人 ID。*
+
+### 卸载
+
+双击安装包里的 `一键卸载还原.command`，或执行 `python3 installer/setup.py --uninstall`。
 
 ## 支持的 6 个语音助手
 
 | 索引 | 目标 | 主题光色 | 说明 |
 |---:|---|---|---|
-| 0 | Codex | 薄荷青 | ChatGPT 主窗口独立语音 |
-| 1 | Jarvis | 粉紫 | Dot 语音助手一键唤起 |
-| 2 | Skydive | 电光青 | Skydive 语音会话联动 |
-| 3 | Grok Bot | 暖橙 | Grok 聚焦回车快通道挂断 |
-| 4 | Muse | 薰衣草紫 | 麦克风确认弹框自动衔接 |
-| 5 | Antigravity | 亮蓝 | Metal 3D 光池精准锁定图标 |
+| 0 | Codex | 薄荷青 | ChatGPT 主窗口独立语音（内置原生调用） |
+| 1 | Jarvis | 粉紫 | ChatGPT Dot / Jarvis 窗口语音（内置原生调用） |
+| 2 | Skydive | 电光青 | Skydive 语音会话联动（内置原生调用） |
+| 3 | Grok Bot | 暖橙 | Grok Bot 聚焦回车快通道挂断（内置原生调用） |
+| 4 | Muse | 薰衣草紫 | 麦克风确认弹框自动衔接（内置原生调用） |
+| 5 | Antigravity | 亮蓝 | Metal 3D 光池精准锁定图标（内置原生调用） |
 
 ## 实机渲染预览
 
@@ -32,7 +63,7 @@
 
 ## 硬件与按键联动（Ulanzi AU05 Vibe Key）
 
-适配硬件：**[Ulanzi AU05 Vibe Key](https://www.ulanzi.com/products/au05-vibe-key-ai-voice-input-keypad-i018)**（`11.2 × 3.0 × 2.8 cm`，约 `84 g`，CNC 铝合金竖握机身，1 枚大尺寸可按压旋钮 + 3 枚竖排热插拔机械键 + 顶部麦克风 + 底部 USB-C / 磁吸背板 + USB-C 无线接收器）。
+适配硬件：**[Ulanzi AU05 Vibe Key](https://www.ulanzi.com/products/au05-vibe-key-ai-voice-input-keypad-i018)**（`11.2 × 3.0 × 2.8 cm`，约 `84 g`，CNC 铝合金竖握机身，1 枚大尺寸可按压旋钮 + 3 枚竖排热插拔机械键 + 顶部麦克风 + 暖黄背光环 + 磁吸背板 + USB-C 无线接收器）。
 
 | 实机正视图（带暖黄背光环） | 搭配 Mac 键盘旋钮操作 |
 | :---: | :---: |
@@ -40,64 +71,31 @@
 
 > *说明：本项目为非官方开源工具，与 Ulanzi 及上述各 AI 助手品牌无隶属关系；以上硬件产品图来自 [Ulanzi 官网](https://www.ulanzi.com/products/au05-vibe-key-ai-voice-input-keypad-i018)，版权归 Ulanzi 所有，仅作适配硬件说明展示。*
 
-连接链路：**Ulanzi AU05** → USB-C 无线接收器 → **Ulanzi Studio**（`.vvdialau05` 文件事件） → **VibeVoice Dial**（Metal GPU 渲染 + Accessibility API 控制）
+| 物理按键 | 空闲 / 圆盘展开 | 通话中 |
+|---|---|---|
+| 旋钮（旋转） | 展开时循环切换 6 个目标；空闲时调系统音量 | 调系统音量 |
+| 旋钮（按下） | 展开圆盘 / 确认呼叫 | 一键切换静音 / 恢复 |
+| 语音键 | 呼出圆盘 | 一键切换静音 / 恢复 |
+| 对号键 | 确认呼叫 / 处理确认弹框 | 确认弹框（绝不误触静音） |
+| X 键 | 取消并关闭圆盘 | 一键挂断 |
 
-| AU05 逻辑位置 | 物理按键 | 空闲 / 圆盘展开 | 通话中 |
-|---|---|---|---|
-| `0_3` | 旋钮（旋转） | 展开时循环切换 6 个目标；空闲时调系统音量 | 调系统音量 |
-| `0_3` | 旋钮（按下） | 展开圆盘 / 确认呼叫 | 一键切换静音 / 恢复 |
-| `0_0` | 语音键 | 呼出圆盘 | 一键切换静音 / 恢复 |
-| `0_1` | 对号键 | 确认呼叫 / 处理确认弹框 | 确认弹框（绝不误触静音） |
-| `0_2` | X 键 | 取消并关闭圆盘 | 一键挂断 |
-
-## 跨机一键安装（macOS，无需 Xcode）
-
-### 方式一：终端一行命令（推荐）
-
-确保另一台 Mac 已安装 **Ulanzi Studio** 并连接 **AU05**，然后运行：
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/ClearWei/vibe-voice-dial/main/installer/install.sh | bash
-```
-
-### 方式二：下载 Release 安装包双击安装
-
-1. 前往 [Releases](https://github.com/ClearWei/vibe-voice-dial/releases/latest) 下载 `VibeVoice-Dial-Installer-v10.3-macOS.zip`。
-2. 解压后双击 **`一键安装.command`**。
-3. 在自动打开的 **系统设置 → 隐私与安全性 → 辅助功能** 中允许 `VibeVoice Dial`（及需要控制的助手应用）。
-4. 完全退出并重新打开 **Ulanzi Studio**，切换到 **「VibeVoice 圆盘」** 预设即可使用。
-
-### 卸载与还原
-
-双击安装包里的 `一键卸载还原.command`，或执行：
-
-```bash
-python3 installer/setup.py --uninstall
-```
-
-## 核心特性与 v10.3 修复
-
-- **Apple Silicon 原生 Metal 体积流体着色器**：`580×580` 实时 3D 球面折射与三层交错丝光（青蓝 / 靛紫 / 珍珠白），仅在圆盘可见时渲染，关闭后立即停帧归零（空闲 **0.0% CPU / GPU**）。
-- **Y 轴反转修复（v10.3）**：修复了 `Panel.h` 片段着色器 `p` 坐标系与 AppKit `selAngle` Y 轴反向的 Bug，背景高亮光池现已严格逐帧锁定在当前选中图标正下方（零多圈漂移）。
-- **Grok Bot 快通道挂断**：直接对挂断按钮走聚焦回车/空格快通道，失败后再兜底菜单与 `Grok-stop.app`。
-- **Muse 确认弹框衔接**：主动呼叫 Muse 后识别麦克风确认弹窗并顺畅衔接。
+*(注：机身侧边 `POWER` 键为硬件电源键，不在协议可重映射范围内。)*
 
 ## 隐私与脱敏说明
 
-本公开仓库与 Release 安装包已完成脱敏检查，**不包含**任何以下信息：
-- 原机 AU05 设备 UUID / 序列号（安装时由 `setup.py` 自动识别目标设备并写入）
-- 本机用户路径 `/Users/...`（安装时自动替换为目标电脑的 `$HOME`）
-- 预编译的个人 AppleScript 启动器（安装时自动在本机 `osacompile` 重新生成）
-- 含个人 ChatGPT Dots ID URL 的 `VibeVoice.app` 二进制文件（如需 Jarvis / Muse / Skydive 专属启动器，请将你自己的 `VibeVoice.app` 放入 `~/Applications/`）
+本公开仓库与 Release 安装包已通过文本与二进制双重扫描，**不包含**：
+- 原机 AU05 设备 UUID / 序列号
+- 本机用户路径 `/Users/...`
+- 任何预编译个人 AppleScript 启动器或 `VibeVoice.app`（不含个人 ChatGPT Dots ID）
 
 ## 目录结构
 
 ```text
-dial/         Objective-C / Metal 源码、单元测试 test.m、本地安装脚本
+dial/         Objective-C / Metal / IOKit HID 源码（含 AU05HID.h）、单元测试 test.m
 dial-tests/   离线识别与状态机测试套件
 au05-keylab/  AU05 按键事件实验室工具
-installer/    跨机一键安装脚本 (install.sh / setup.py / .command)
-docs/         宣传视频、动态 GIF、总览海报与六目标实机渲染截图
+installer/    单应用跨机一键安装脚本 (install.sh / setup.py / .command)
+docs/         宣传视频、高清 GIF、总览海报与六目标实机渲染截图
 ```
 
 ## 从源码编译（需要 Xcode Command Line Tools）
@@ -105,7 +103,7 @@ docs/         宣传视频、动态 GIF、总览海报与六目标实机渲染�
 ```bash
 cd dial
 clang -O2 test.m -fobjc-arc -framework Foundation -o /tmp/vvdial-test && /tmp/vvdial-test
-clang -O2 Dial.m -fobjc-arc -framework Cocoa -framework CoreAudio -framework Metal -framework QuartzCore -o /tmp/Dial
+clang -O2 Dial.m -fobjc-arc -framework Cocoa -framework CoreAudio -framework Metal -framework QuartzCore -framework IOKit -o /tmp/Dial
 ```
 
 ## License
