@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+*.pyo
+.DS_Store
+build.noindex/
+*.disabled/
+*.log
+probe.txt
+preview.png
+*.zip

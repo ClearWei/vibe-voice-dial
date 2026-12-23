@@ -1,0 +1,23 @@
+VibeVoice Dial（Ulanzi AU05 六目标科幻圆盘 · 公开开源版）一键安装说明
+
+支持目标：Codex、Jarvis、Skydive、Grok Bot、Muse、Antigravity
+
+新电脑安装仅需 3 步（无需 Xcode）：
+1. 确保已安装 Ulanzi Studio 并通过 USB-C 无线接收器连接 Ulanzi AU05 Vibe Key。
+2. 终端一键安装：
+   curl -fsSL https://raw.githubusercontent.com/ClearWei/vibe-voice-dial/main/installer/install.sh | bash
+   或下载 Release 压缩包解压后双击「一键安装.command」。
+3. 在「系统设置 → 隐私与安全性 → 辅助功能」中允许 VibeVoice Dial（并允许它控制所需的助手应用），然后完全退出并重开 Ulanzi Studio，选择「VibeVoice 圆盘」即可使用。
+
+按键说明：
+- 旋钮旋转 (0_3)：圆盘展开时切换 6 个助手；空闲时调节系统音量
+- 旋钮按下 (0_3) / 话筒键 (0_0)：空闲时打开圆盘；通话中一键切换静音 / 恢复静音
+- 对号键 (0_1)：专用于弹框确认（如 Muse 麦克风确认）及圆盘选定呼叫，绝不误触静音
+- X 键 (0_2)：圆盘展开时取消；通话中一键挂断
+
+隐私与脱敏说明：
+- 公开版安装包已移除原机 AU05 设备 UUID、本机用户路径 (/Users/...)、预编译启动器 AppleScript，以及包含个人 ChatGPT Dots ID 的 VibeVoice.app 二进制文件。
+- 安装时会自动读取目标电脑的 $HOME 与 AU05 设备 UUID，并在本地重新生成启动器 AppleScript。
+- 如需使用 Jarvis/Muse/Skydive 专属启动器，可将您自行配置的 VibeVoice.app 放入 ~/Applications/。
+
+如需卸载还原：双击「一键卸载还原.command」或运行 python3 setup.py --uninstall 即可安全回退。
