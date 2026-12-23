@@ -6,10 +6,10 @@ static NSPanel *panel;
 static NSString *message;
 static State state;
 
-// Smooth Apple Dock magnification + GPU 3D Siri Volumetric Fluid Cloud.
+// Smooth Apple Dock magnification + Zero-Readback 60fps Pure-GPU CAMetalLayer Siri Fluid Cloud.
 // Animation timer runs ONLY while dial is visible -> 0.0% idle CPU & 0.0% idle GPU.
-static double animPos=0,animOpen=1,fluidTime=2.2;
-static BOOL animInit=NO;
+static double animPos=0,animOpen=1,fluidTime=2.2,lastFrameTime=0;
+static BOOL animInit=NO,overlayDirty=YES;
 static NSTimer *animTimer;
 static int au05BatteryPct=-1;
 static BOOL au05Charging=NO;
@@ -73,14 +73,15 @@ static NSString *const kFluidShaderMSL = @
 "    return float2(p.x * c - p.y * s, p.x * s + p.y * c);\n"
 "}\n"
 "fragment float4 fs_main(VOut in [[stage_in]], constant Uniforms &u [[buffer(0)]]) {\n"
-"    float2 p = in.uv * 2.0 - 1.0;\n"
+"    float openSc = 0.88 + 0.12 * clamp(u.openAmt, 0.0, 1.0);\n"
+"    float2 p = (in.uv * 2.0 - 1.0) / openSc;\n"
 "    float r = length(p);\n"
+"    if (r >= 1.02) return float4(0.0);\n"
 "    float t = u.time;\n"
 "\n"
 "    // Virtual 3D spherical projection for genuine Siri orb depth & lush volumetric curvature\n"
 "    float rClamped = min(r, 0.999);\n"
 "    float z = sqrt(max(0.0, 1.0 - rClamped * rClamped));\n"
-"    // Gently warp 2D coordinates through spherical lens for 3D silk wraparound\n"
 "    float2 sp = p * (0.82 + 0.36 * (1.0 - z));\n"
 "\n"
 "    // Smooth, silky, multi-layered domain-warped fluid velocity fields\n"
@@ -102,9 +103,8 @@ static NSString *const kFluidShaderMSL = @
 "    float edgeFlow = (q.x - 0.5) * 0.17 + (w.y - 0.5) * 0.11 + (silkA - 0.5) * 0.07;\n"
 "    float er = r + edgeFlow;\n"
 "\n"
-"    // Higher, denser velvet heart in center + smooth gossamer outer feathering\n"
-"    float coreDensity = smoothstep(0.76, 0.0, er);                 // rich dense core\n"
-"    float bodyDensity = smoothstep(0.92, 0.34, er);                // voluminous cloud body\n"
+"    float coreDensity = smoothstep(0.76, 0.0, er);\n"
+"    float bodyDensity = smoothstep(0.92, 0.34, er);\n"
 "    float outerWisp   = smoothstep(0.99, 0.48, er) * smoothstep(0.24, 0.76, silkA);\n"
 "\n"
 "    // Refined Cupertino Apple Intelligence / Siri luxury palette\n"
@@ -117,74 +117,70 @@ static NSString *const kFluidShaderMSL = @
 "    float3 pearl      = float3(0.94, 0.97, 1.00);\n"
 "    float3 accent     = float3(u.accentR, u.accentG, u.accentB);\n"
 "\n"
-"    // Silky intersecting volumetric light ribbons (like Siri's floating translucent plasma petals)\n"
 "    float petal1  = pow(clamp(1.0 - abs(silkA - 0.50) * 4.2, 0.0, 1.0), 2.2);\n"
 "    float petal2  = pow(clamp(1.0 - abs(silkB - 0.49) * 4.0, 0.0, 1.0), 2.4);\n"
 "    float petal3  = pow(clamp(1.0 - abs(silkC - 0.52) * 3.8, 0.0, 1.0), 2.6);\n"
 "    float caustic = pow(clamp(1.0 - abs(silkA - silkB) * 3.6, 0.0, 1.0), 2.5);\n"
 "    float rim3D   = pow(1.0 - z, 1.65) * smoothstep(0.98, 0.52, er);\n"
 "\n"
-"    // Volumetric layering: deep dense velvety heart -> luminous swirling silk shell -> gossamer pastel mist\n"
 "    float3 col = mix(midnight, deepVelvet, coreDensity * 0.78);\n"
 "    float shellBand = smoothstep(0.12, 0.56, r) * smoothstep(0.97, 0.46, er);\n"
 "\n"
-"    // Layered subsurface fluid glow\n"
 "    col = mix(col, sapphire, smoothstep(0.26, 0.78, q.x) * (0.48 + 0.32 * shellBand));\n"
 "    col = mix(col, iris,     smoothstep(0.30, 0.80, q.y) * (0.45 + 0.35 * shellBand));\n"
 "\n"
-"    // Luminous internal silk folds\n"
 "    col += aqua   * petal1 * (0.22 + 0.62 * shellBand);\n"
 "    col += iris   * petal2 * (0.20 + 0.55 * shellBand);\n"
 "    col += orchid * petal3 * (0.14 + 0.44 * shellBand) * smoothstep(0.30, 0.82, w.x);\n"
 "\n"
-"    // Delicate 3D subsurface scattering inside the dense core (keeps center rich & alive, not flat black)\n"
 "    float innerVeil = caustic * (0.32 + 0.45 * coreDensity);\n"
 "    col += mix(sapphire, pearl, 0.55) * innerVeil * 0.36;\n"
 "    col += pearl * caustic * shellBand * 0.42;\n"
-"\n"
-"    // Soft 3D Fresnel atmosphere shimmer around the cloud curvature\n"
 "    col += mix(aqua, iris, q.y) * rim3D * 0.28;\n"
 "\n"
-"    // Magnetic fluid light pool flowing behind the currently selected icon\n"
+"    // Magnetic fluid light pool locked directly behind the currently selected icon\n"
 "    float2 selDir = float2(cos(u.selAngle), sin(u.selAngle));\n"
 "    float2 selPos = selDir * 0.60;\n"
 "    float selGlow = exp(-dot(p - selPos, p - selPos) * 4.4);\n"
 "    col += accent * selGlow * (0.46 + 0.40 * silkA);\n"
 "    col += mix(accent, pearl, 0.62) * petal1 * selGlow * 0.38;\n"
 "\n"
-"    // Keep central text cradle luxuriously dense & high-contrast\n"
 "    float textCradle = smoothstep(0.42, 0.0, r);\n"
 "    col = mix(col, deepVelvet * 0.95 + mix(sapphire, accent, 0.5) * 0.14, textCradle * 0.62);\n"
 "\n"
-"    // Keep outer feather wisps luminous pastel aurora rather than dark grey haze on light windows\n"
 "    float3 auroraEdge = mix(mix(sapphire, iris, q.y), mix(aqua, accent, 0.45), silkA);\n"
 "    col = mix(col, auroraEdge * 1.15, smoothstep(0.64, 0.95, r) * 0.64);\n"
 "\n"
-"    // Final alpha: dense, rich core (0.985) smoothly feathering to pure 0.0 at amorphous boundary\n"
 "    float alpha = clamp(coreDensity * 0.42 + bodyDensity * 0.84 + outerWisp * 0.22 + selGlow * 0.22 * smoothstep(1.0, 0.54, r), 0.0, 0.985);\n"
 "    alpha *= smoothstep(0.995, 0.81, r);\n"
 "    alpha *= (0.20 + 0.80 * u.openAmt);\n"
 "\n"
-"    // Subtle filmic tone curve (prevents harsh clipping, preserves luxury silk highlights)\n"
 "    float3 tone = col / (1.0 + col * 0.28);\n"
 "    tone = clamp(tone * 1.12, 0.0, 1.0);\n"
 "    return float4(tone * alpha, alpha);\n"
 "}\n";
 
-static BOOL initMetalFluid(void){
-    if(gMtlPipe)return YES;
-    gMtlDev=MTLCreateSystemDefaultDevice();
-    if(!gMtlDev)return NO;
-    gMtlQueue=[gMtlDev newCommandQueue];
-    NSError *err=nil;
-    id<MTLLibrary> lib=[gMtlDev newLibraryWithSource:kFluidShaderMSL options:nil error:&err];
-    if(!lib)return NO;
-    MTLRenderPipelineDescriptor *pd=[MTLRenderPipelineDescriptor new];
-    pd.vertexFunction=[lib newFunctionWithName:@"vs_main"];
-    pd.fragmentFunction=[lib newFunctionWithName:@"fs_main"];
-    pd.colorAttachments[0].pixelFormat=MTLPixelFormatBGRA8Unorm;
-    gMtlPipe=[gMtlDev newRenderPipelineStateWithDescriptor:pd error:&err];
-    if(!gMtlPipe)return NO;
+static BOOL initMetalCore(void){
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        gMtlDev=MTLCreateSystemDefaultDevice();
+        if(!gMtlDev)return;
+        gMtlQueue=[gMtlDev newCommandQueue];
+        NSError *err=nil;
+        id<MTLLibrary> lib=[gMtlDev newLibraryWithSource:kFluidShaderMSL options:nil error:&err];
+        if(!lib)return;
+        MTLRenderPipelineDescriptor *pd=[MTLRenderPipelineDescriptor new];
+        pd.vertexFunction=[lib newFunctionWithName:@"vs_main"];
+        pd.fragmentFunction=[lib newFunctionWithName:@"fs_main"];
+        pd.colorAttachments[0].pixelFormat=MTLPixelFormatBGRA8Unorm;
+        gMtlPipe=[gMtlDev newRenderPipelineStateWithDescriptor:pd error:&err];
+    });
+    return gMtlPipe!=nil;
+}
+
+static BOOL initMetalOffscreen(void){
+    if(!initMetalCore())return NO;
+    if(gOffscreenTex&&gPixelBuf)return YES;
     MTLTextureDescriptor *td=[MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm width:kTexSize height:kTexSize mipmapped:NO];
     td.usage=MTLTextureUsageRenderTarget;
     td.storageMode=MTLStorageModeShared;
@@ -193,8 +189,9 @@ static BOOL initMetalFluid(void){
     return gOffscreenTex&&gPixelBuf;
 }
 
+// Offscreen fallback used ONLY by `--preview` PNG rendering.
 static CGImageRef renderFluidCloudImage(float time,float selAngle,float openAmt,CGFloat ar,CGFloat ag,CGFloat ab){
-    if(!initMetalFluid())return NULL;
+    if(!initMetalOffscreen())return NULL;
     CloudUniforms u={time,selAngle,openAmt,0,(float)ar,(float)ag,(float)ab,0};
     id<MTLCommandBuffer> cb=[gMtlQueue commandBuffer];
     MTLRenderPassDescriptor *rp=[MTLRenderPassDescriptor renderPassDescriptor];
@@ -253,16 +250,14 @@ static void rgbOf(NSColor *c,CGFloat *r,CGFloat *g,CGFloat *b){
     *r=s.redComponent;*g=s.greenComponent;*b=s.blueComponent;
 }
 
-@interface Face:NSView @end
-@implementation Face
--(void)drawRect:(NSRect)rect{
+static void drawDialForeground(NSRect bounds,BOOL drawOffscreenCloud){
     NSColor *white=NSColor.whiteColor,*accent=colors[state.selected];
     CGFloat ar=0.35,ag=0.65,ab=1.0;
     rgbOf(accent,&ar,&ag,&ab);
     CGContextRef ctx=NSGraphicsContext.currentContext.CGContext;
 
     if(!state.visible){
-        NSRect b=NSInsetRect(self.bounds,6,4);
+        NSRect b=NSInsetRect(bounds,6,4);
         CGContextSaveGState(ctx);
         drawSoftGlow(ctx,NSMidX(b),NSMidY(b),b.size.width*0.42,ar,ag,ab,0.22);
         NSBezierPath *pill=[NSBezierPath bezierPathWithRoundedRect:b xRadius:22 yRadius:22];
@@ -272,8 +267,8 @@ static void rgbOf(NSColor *c,CGFloat *r,CGFloat *g,CGFloat *b){
         NSBezierPath *rim=[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(b,0.5,0.5) xRadius:21.5 yRadius:21.5];
         rim.lineWidth=0.9;
         [[white colorWithAlphaComponent:.18] setStroke];[rim stroke];
-        geminiSparkle(28,NSMidY(self.bounds),5.5,[accent blendedColorWithFraction:.45 ofColor:white]);
-        label(message,NSMidY(self.bounds),NSMidX(self.bounds)+8,14.0,[white colorWithAlphaComponent:.96],NSFontWeightMedium);
+        geminiSparkle(28,NSMidY(bounds),5.5,[accent blendedColorWithFraction:.45 ofColor:white]);
+        label(message,NSMidY(bounds),NSMidX(bounds)+8,14.0,[white colorWithAlphaComponent:.96],NSFontWeightMedium);
         CGContextRestoreGState(ctx);
         return;
     }
@@ -289,15 +284,16 @@ static void rgbOf(NSColor *c,CGFloat *r,CGFloat *g,CGFloat *b){
         CGContextScaleCTM(ctx,sc,sc);
     }
 
-    // 1. Full 580x580 GPU 3D Volumetric Siri Silk Cloud
-    CGImageRef cloudImg=renderFluidCloudImage((float)fluidTime,(float)selAngle,(float)animOpen,ar,ag,ab);
-    if(cloudImg){
-        CGContextSetInterpolationQuality(ctx,kCGInterpolationHigh);
-        CGContextDrawImage(ctx,CGRectMake(0,0,580,580),cloudImg);
-        CGImageRelease(cloudImg);
+    if(drawOffscreenCloud){
+        CGImageRef cloudImg=renderFluidCloudImage((float)fluidTime,(float)selAngle,(float)animOpen,ar,ag,ab);
+        if(cloudImg){
+            CGContextSetInterpolationQuality(ctx,kCGInterpolationHigh);
+            CGContextDrawImage(ctx,CGRectMake(0,0,580,580),cloudImg);
+            CGImageRelease(cloudImg);
+        }
     }
 
-    // 2. Floating Center Typography in the dense velvet heart
+    // Center Typography in the dense velvet heart
     [NSGraphicsContext saveGraphicsState];
     NSShadow *centerSh=[NSShadow new];
     centerSh.shadowOffset=NSMakeSize(0,-1.5);
@@ -320,7 +316,7 @@ static void rgbOf(NSColor *c,CGFloat *r,CGFloat *g,CGFloat *b){
     }
     [NSGraphicsContext restoreGraphicsState];
 
-    // 3. Six Floating App Icons with True Apple Dock Magnification
+    // Six Floating App Icons with True Apple Dock Magnification
     int order[TargetCount];
     double dists[TargetCount];
     for(int i=0;i<TargetCount;i++){
@@ -339,7 +335,7 @@ static void rgbOf(NSColor *c,CGFloat *r,CGFloat *g,CGFloat *b){
         double a=M_PI_2-i*2*M_PI/TargetCount;
         double rPos=orbitR+18.0*mag;
         double x=cx+rPos*cos(a),y=cy+rPos*sin(a);
-        CGFloat iconR=25.5+19.5*mag;       // 51px (far) -> 62px (neighbor) -> 90px (selected!)
+        CGFloat iconR=25.5+19.5*mag;
         BOOL isSelected=(mag>0.72);
         CGFloat pr,pg,pb;rgbOf(colors[i],&pr,&pg,&pb);
 
@@ -392,24 +388,170 @@ static void rgbOf(NSColor *c,CGFloat *r,CGFloat *g,CGFloat *b){
 
     CGContextRestoreGState(ctx);
 }
+
+// Pure zero-readback GPU CAMetalLayer subview for 60fps fluid cloud rendering.
+@interface CloudMetalView:NSView @end
+@implementation CloudMetalView
+-(instancetype)initWithFrame:(NSRect)frame{
+    if((self=[super initWithFrame:frame])){
+        self.wantsLayer=YES;
+        self.autoresizingMask=NSViewWidthSizable|NSViewHeightSizable;
+    }
+    return self;
+}
+-(CALayer *)makeBackingLayer{
+    CAMetalLayer *ml=[CAMetalLayer layer];
+    if(initMetalCore())ml.device=gMtlDev;
+    ml.pixelFormat=MTLPixelFormatBGRA8Unorm;
+    ml.framebufferOnly=YES;
+    ml.opaque=NO;
+    ml.backgroundColor=CGColorGetConstantColor(kCGColorClear);
+    ml.presentsWithTransaction=NO;
+    ml.maximumDrawableCount=3;
+    ml.contentsScale=1.5;
+    return ml;
+}
+-(void)renderFluidFrame{
+    if(!state.visible||!initMetalCore())return;
+    CAMetalLayer *ml=(CAMetalLayer *)self.layer;
+    if(![ml isKindOfClass:CAMetalLayer.class])return;
+    if(!ml.device)ml.device=gMtlDev;
+    CGSize targetSz=CGSizeMake(580.0*ml.contentsScale,580.0*ml.contentsScale);
+    if(ml.drawableSize.width!=targetSz.width||ml.drawableSize.height!=targetSz.height){
+        ml.drawableSize=targetSz;
+    }
+    @autoreleasepool {
+        id<CAMetalDrawable> drawable=[ml nextDrawable];
+        if(!drawable)return;
+        double curPos=animInit?animPos:(double)state.selected;
+        double selAngle=M_PI_2-curPos*2*M_PI/TargetCount;
+        CGFloat ar=0.35,ag=0.65,ab=1.0;
+        rgbOf(colors[state.selected],&ar,&ag,&ab);
+        CloudUniforms u={(float)fluidTime,(float)selAngle,(float)animOpen,0,(float)ar,(float)ag,(float)ab,0};
+        id<MTLCommandBuffer> cb=[gMtlQueue commandBuffer];
+        MTLRenderPassDescriptor *rp=[MTLRenderPassDescriptor renderPassDescriptor];
+        rp.colorAttachments[0].texture=drawable.texture;
+        rp.colorAttachments[0].loadAction=MTLLoadActionClear;
+        rp.colorAttachments[0].clearColor=MTLClearColorMake(0,0,0,0);
+        rp.colorAttachments[0].storeAction=MTLStoreActionStore;
+        id<MTLRenderCommandEncoder> enc=[cb renderCommandEncoderWithDescriptor:rp];
+        [enc setRenderPipelineState:gMtlPipe];
+        [enc setFragmentBytes:&u length:sizeof(u) atIndex:0];
+        [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+        [enc endEncoding];
+        [cb presentDrawable:drawable];
+        [cb commit];
+    }
+}
+@end
+
+// Transparent foreground overlay view: only redrawn when icons/text/selection change.
+@interface DialOverlayView:NSView @end
+@implementation DialOverlayView
+-(instancetype)initWithFrame:(NSRect)frame{
+    if((self=[super initWithFrame:frame])){
+        self.wantsLayer=YES;
+        self.layer.backgroundColor=CGColorGetConstantColor(kCGColorClear);
+        self.autoresizingMask=NSViewWidthSizable|NSViewHeightSizable;
+    }
+    return self;
+}
+-(BOOL)isOpaque{return NO;}
+-(void)drawRect:(NSRect)rect{
+    (void)rect;
+    drawDialForeground(self.bounds,NO);
+}
+@end
+
+static CloudMetalView *gCloudView=nil;
+static DialOverlayView *gOverlayView=nil;
+
+@interface Face:NSView @end
+@implementation Face
+-(instancetype)initWithFrame:(NSRect)frame{
+    if((self=[super initWithFrame:frame])){
+        self.wantsLayer=YES;
+        self.layer.backgroundColor=CGColorGetConstantColor(kCGColorClear);
+    }
+    return self;
+}
+-(BOOL)isOpaque{return NO;}
+-(void)ensureSubviews{
+    if(!self.window)return;
+    if(!gCloudView){
+        gCloudView=[[CloudMetalView alloc] initWithFrame:self.bounds];
+        [self addSubview:gCloudView];
+    }
+    if(!gOverlayView){
+        gOverlayView=[[DialOverlayView alloc] initWithFrame:self.bounds];
+        [self addSubview:gOverlayView];
+    }
+}
+-(void)drawRect:(NSRect)rect{
+    (void)rect;
+    // Direct offscreen render path used by `--preview` (no NSWindow attached).
+    if(!self.window){
+        drawDialForeground(self.bounds,YES);
+    }
+}
 @end
 
 static NSTimer *dismiss;
+static void stopDialAnimation(void){
+    [animTimer invalidate];
+    animTimer=nil;
+    if(gCloudView)gCloudView.hidden=YES;
+}
+static void dialFrameStep(void){
+    if(!state.visible||!panel.visible){stopDialAnimation();return;}
+    double nowT=CACurrentMediaTime();
+    double dt=(lastFrameTime>0)?(nowT-lastFrameTime):(1.0/60.0);
+    if(dt<0.002)dt=0.002;
+    if(dt>0.05)dt=0.05;
+    lastFrameTime=nowT;
+
+    BOOL fgMoved=NO;
+    double diff=wrapDist((double)state.selected,animPos,(double)TargetCount);
+    if(fabs(diff)>0.0025){
+        double alpha=1.0-exp(-dt*20.0);
+        animPos=fmod(animPos+diff*alpha+TargetCount*4.0,(double)TargetCount);
+        fgMoved=YES;
+    }else if(animPos!=(double)state.selected){
+        animPos=(double)state.selected;
+        fgMoved=YES;
+    }
+    if(animOpen<1.0){
+        double aOpen=1.0-exp(-dt*24.0);
+        animOpen=fmin(1.0,animOpen+(1.0-animOpen)*aOpen+0.015);
+        if(animOpen>0.997)animOpen=1.0;
+        fgMoved=YES;
+    }
+    fluidTime+=dt*1.45;
+    if(fluidTime>10000.0)fluidTime-=10000.0;
+
+    // 1. Pure GPU 60fps fluid frame (zero CPU readback!)
+    [gCloudView renderFluidFrame];
+    // 2. Only redraw AppKit foreground icons/text when selection/open/battery/message changed!
+    if(fgMoved||overlayDirty){
+        overlayDirty=NO;
+        [gOverlayView setNeedsDisplay:YES];
+    }
+}
 static void startDialAnimation(BOOL opening){
     if(!animInit){animPos=(double)state.selected;animInit=YES;}
-    if(opening){animOpen=0.0;animPos=(double)state.selected;}
-    [animTimer invalidate];
-    // 45fps GPU shader animation ONLY while dial is on screen -> 0.0% idle CPU/GPU.
-    animTimer=[NSTimer scheduledTimerWithTimeInterval:1.0/45.0 repeats:YES block:^(NSTimer *timer){
-        if(!state.visible||!panel.visible){[timer invalidate];animTimer=nil;return;}
-        double diff=wrapDist((double)state.selected,animPos,(double)TargetCount);
-        if(fabs(diff)>0.004)animPos=fmod(animPos+diff*0.30+TargetCount*4.0,(double)TargetCount);
-        else animPos=(double)state.selected;
-        if(animOpen<1.0)animOpen=fmin(1.0,animOpen+(1.0-animOpen)*0.32+0.025);
-        fluidTime+=0.026;
-        if(fluidTime>10000.0)fluidTime-=10000.0;
-        [panel.contentView setNeedsDisplay:YES];
-    }];
+    if(opening){animOpen=0.0;animPos=(double)state.selected;lastFrameTime=0;}
+    overlayDirty=YES;
+    if(gCloudView)gCloudView.hidden=NO;
+    if(!animTimer){
+        lastFrameTime=CACurrentMediaTime();
+        // 60fps pure-GPU timer in CommonModes ONLY while dial is visible -> 0.0% idle CPU/GPU.
+        animTimer=[NSTimer timerWithTimeInterval:1.0/60.0 repeats:YES block:^(NSTimer * __unused timer){
+            dialFrameStep();
+        }];
+        [NSRunLoop.mainRunLoop addTimer:animTimer forMode:NSRunLoopCommonModes];
+    }
+    // Render one immediate GPU frame on open so there is zero blank first frame.
+    if(opening)dialFrameStep();
 }
 static void showPanel(NSString *text,BOOL confirmation){
     BOOL wasVisible=(panel&&panel.visible&&state.visible&&!text);
@@ -422,17 +564,36 @@ static void showPanel(NSString *text,BOOL confirmation){
         panel.collectionBehavior=NSWindowCollectionBehaviorCanJoinAllSpaces|NSWindowCollectionBehaviorFullScreenAuxiliary;
         panel.contentView=[Face new];
     }
+    [(Face *)panel.contentView ensureSubviews];
+
+    // FAST PATH: dial is already visible & user is spinning the knob!
+    // Never call setFrame:display:YES or kill/restart animTimer on knob turns.
+    if(state.visible&&wasVisible){
+        overlayDirty=YES;
+        [gOverlayView setNeedsDisplay:YES];
+        dismiss=[NSTimer scheduledTimerWithTimeInterval:18 repeats:NO block:^(NSTimer * __unused t){
+            stopDialAnimation();
+            if(state.visible){state.visible=NO;state.selected=state.last;}
+            [panel orderOut:nil];
+        }];
+        return;
+    }
+
     NSRect r=NSScreen.mainScreen.frame;
     CGFloat w=state.visible?580:(confirmation?580:460),h=state.visible?580:56;
-    [panel setFrame:NSMakeRect(NSMidX(r)-w/2,state.visible?NSMidY(r)-290:NSMaxY(r)-134,w,h) display:YES];
+    [panel setFrame:NSMakeRect(NSMidX(r)-w/2,state.visible?NSMidY(r)-290:NSMaxY(r)-134,w,h) display:NO];
     if(state.visible){
-        startDialAnimation(!wasVisible);
+        if(gCloudView){gCloudView.frame=NSMakeRect(0,0,580,580);gCloudView.hidden=NO;}
+        if(gOverlayView)gOverlayView.frame=NSMakeRect(0,0,580,580);
+        [panel orderFrontRegardless];
+        startDialAnimation(YES);
     }else{
-        [animTimer invalidate];animTimer=nil;
+        stopDialAnimation();
+        if(gOverlayView){gOverlayView.frame=NSMakeRect(0,0,w,h);[gOverlayView setNeedsDisplay:YES];}
+        [panel orderFrontRegardless];
     }
-    [panel.contentView setNeedsDisplay:YES];[panel orderFrontRegardless];
     dismiss=[NSTimer scheduledTimerWithTimeInterval:state.visible?18:(confirmation?5:2.4) repeats:NO block:^(NSTimer * __unused t){
-        [animTimer invalidate];animTimer=nil;
+        stopDialAnimation();
         if(state.visible){state.visible=NO;state.selected=state.last;}
         [panel orderOut:nil];
     }];

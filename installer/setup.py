@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""VibeVoice Dial v11.0 — Single-App Standalone Installer for macOS (Ulanzi AU05)."""
+"""VibeVoice Dial v11.2 — Single-App Standalone Installer for macOS (Ulanzi AU05)."""
 import shutil
 import subprocess
 import sys
@@ -16,7 +16,7 @@ BACKUP_ROOT = Path.home() / "Library/Application Support/VibeVoice/backups"
 
 def install():
     stamp = time.strftime("%Y%m%d-%H%M%S")
-    print("=== VibeVoice Dial v11.0（单应用独立版 · 无需 Ulanzi Studio）===")
+    print("=== VibeVoice Dial v11.2（单应用独立版 · 无需 Ulanzi Studio）===")
 
     if not APP_SRC.exists():
         sys.exit(f"错误：未找到 {APP_SRC}")

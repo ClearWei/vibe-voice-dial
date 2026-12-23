@@ -540,7 +540,7 @@ static void handle(Input key){
     if(!turn)logEvent([NSString stringWithFormat:@"key=%d live=%d sel=%d vis=%d eff=%d agDenied=%d",key,c,state.selected,state.visible,effect,antigravityDenied]);
     switch(effect){
         case Show:display(nil);break;
-        case Close:[dismiss invalidate];[panel orderOut:nil];break;
+        case Close:[dismiss invalidate];stopDialAnimation();[panel orderOut:nil];break;
         case Ignore:break;
         case Wait:display(@"请稍候，再操作");break;
         case Blocked:
@@ -601,7 +601,7 @@ static void updateStatusMenu(void){
 }
 static void au05OnStateChanged(void){
     updateStatusMenu();
-    if(state.visible&&panel&&panel.visible)[panel.contentView setNeedsDisplay:YES];
+    if(state.visible&&panel&&panel.visible)overlayDirty=YES;
 }
 @interface Delegate:NSObject<NSApplicationDelegate> @end
 @implementation Delegate
@@ -613,7 +613,7 @@ static void au05OnStateChanged(void){
     gStatusItem.button.title=@"✦";
     gStatusItem.button.toolTip=@"VibeVoice Dial";
     NSMenu *m=[NSMenu new];
-    NSMenuItem *hdr=[[NSMenuItem alloc] initWithTitle:@"VibeVoice Dial v11.0（单应用独立版）" action:nil keyEquivalent:@""];
+    NSMenuItem *hdr=[[NSMenuItem alloc] initWithTitle:@"VibeVoice Dial v11.2（单应用独立版）" action:nil keyEquivalent:@""];
     hdr.enabled=NO;[m addItem:hdr];
     gStatusLine=[[NSMenuItem alloc] initWithTitle:@"AU05: 探测中…" action:nil keyEquivalent:@""];
     gStatusLine.enabled=NO;[m addItem:gStatusLine];
@@ -628,6 +628,8 @@ static void au05OnStateChanged(void){
     [m addItemWithTitle:@"退出 VibeVoice Dial" action:@selector(quitApp:) keyEquivalent:@"q"].target=self;
     gStatusItem.menu=m;
     updateStatusMenu();
+    // Pre-compile Metal fluid pipeline off the main thread so the 1st dial pop has 0ms shader lag.
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY,0),^{ initMetalCore(); });
 }
 -(void)applicationWillTerminate:(NSNotification *)note{
     (void)note;

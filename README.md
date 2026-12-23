@@ -6,12 +6,12 @@
 
 ## 宣传演示
 
-- **高清宣传视频（19 秒，无声 MP4）**：[demo.mp4](https://github.com/ClearWei/vibe-voice-dial/releases/download/v11.0/demo.mp4)（仓库内 `docs/demo.mp4`）
+- **高清宣传视频（19 秒，无声 MP4）**：[demo.mp4](https://github.com/ClearWei/vibe-voice-dial/releases/download/v11.2/demo.mp4)（仓库内 `docs/demo.mp4`）
 - **高清动态预览（960px / 15fps / 256 色）**：
 
 ![VibeVoice Dial Demo](docs/demo-hq.gif)
 
-## v11.0 重大升级：真正「一个 App 搞定一切」
+## v11.2 重大升级：真正「一个 App 搞定一切」
 
 - **单一应用（`/Applications/VibeVoice Dial.app`）**：彻底合并移除旧版 `GrokVoice.app`、`VibeVoice.app` 以及 8 个 AppleScript 启动器，直接装进 `/Applications/`，系统「辅助功能」一眼可见。
 - **直连 AU05 HID，摆脱 `Ulanzi Studio`（`dial/AU05HID.h`）**：
@@ -31,7 +31,7 @@ curl -fsSL https://raw.githubusercontent.com/ClearWei/vibe-voice-dial/main/insta
 
 ### 方式二：下载 Release 安装包双击安装
 
-1. 前往 [Releases](https://github.com/ClearWei/vibe-voice-dial/releases/latest) 下载 `VibeVoice-Dial-Installer-v11.0-macOS.zip`。
+1. 前往 [Releases](https://github.com/ClearWei/vibe-voice-dial/releases/latest) 下载 `VibeVoice-Dial-Installer-v11.2-macOS.zip`。
 2. 解压后双击 **`一键安装.command`**，会自动把 **`VibeVoice Dial.app`** 装进 `/Applications/` 并高亮打开。
 3. 在「系统设置 → 隐私与安全性 → 辅助功能」勾选 **`VibeVoice Dial.app`**。
 4. 退出 `Ulanzi Studio`（若有运行），按 AU05 旋钮即可直接呼出圆盘！

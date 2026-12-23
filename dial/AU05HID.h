@@ -2,10 +2,10 @@
 #import <IOKit/hid/IOHIDDevice.h>
 
 // Native Ulanzi AU05 Vibe Key HID driver (0xFFF1:0x00DD, usage page 0xFFFC).
-// Coexists gracefully with Ulanzi Studio:
-//  - Always provides live battery readout + optional in-call knob breathing LED.
-//  - Automatically authenticates & takes over raw controls when Ulanzi Studio is closed.
-//  - Automatically hands back control on exit or when Ulanzi Studio launches.
+// Zero main-thread blocking:
+//  - All USB HID output writes execute on a dedicated serial background queue.
+//  - Ulanzi Studio presence is tracked via NSWorkspace launch/terminate notifications (zero polling).
+//  - Hot-plug & macOS sleep/wake automatically re-sync auth, takeover, battery, and lights.
 
 static const uint32_t kAU05TeaKey[4] = {0xCAA5BACA, 0xBC2A8A6D, 0xCA5A9EBA, 0x9BB88BCA};
 static const uint32_t kAU05TeaDelta  = 0x9E3779B9;
@@ -18,10 +18,12 @@ static const uint32_t kAU05AuthKeys[16] = {
 
 static IOHIDManagerRef gHidMgr = NULL;
 static IOHIDDeviceRef gHidDev = NULL;
+static dispatch_queue_t gHidWriteQ = nil;
 static uint8_t gHidInBuf[64];
 static BOOL gHidAuthed = NO;
 static BOOL gHidTakenOver = NO;
 static BOOL gHidNoTakeoverFlag = NO;
+static BOOL gStudioRunningCached = NO;
 static uint32_t gHidAuthNonce = 0;
 static NSTimer *gHidTickTimer = nil;
 static double gHidLastBatteryPoll = 0;
@@ -77,18 +79,39 @@ static void au05TeaDecrypt(uint8_t out[64], const uint8_t in[64]) {
     }
 }
 
-static BOOL au05Send(const uint8_t *payload, size_t len) {
-    if (!gHidDev) return NO;
+static void au05SendAsync(const uint8_t *payload, size_t len) {
+    IOHIDDeviceRef dev = gHidDev;
+    if (!dev || !gHidWriteQ) return;
+    uint8_t plain[64] = {0}, enc[64] = {0};
+    if (len > 64) len = 64;
+    memcpy(plain, payload, len);
+    au05TeaEncrypt(enc, plain);
+    NSData *pkt = [NSData dataWithBytes:enc length:63];
+    CFRetain(dev);
+    dispatch_async(gHidWriteQ, ^{
+        uint8_t report[64] = {0};
+        report[0] = 0x55;
+        memcpy(report + 1, pkt.bytes, 63);
+        if (gHidDev == dev) {
+            IOHIDDeviceSetReport(dev, kIOHIDReportTypeOutput, 0x55, report, sizeof(report));
+        }
+        CFRelease(dev);
+    });
+}
+
+static void au05SendSync(const uint8_t *payload, size_t len) {
+    IOHIDDeviceRef dev = gHidDev;
+    if (!dev) return;
     uint8_t plain[64] = {0}, enc[64] = {0}, report[64] = {0};
     if (len > 64) len = 64;
     memcpy(plain, payload, len);
     au05TeaEncrypt(enc, plain);
     report[0] = 0x55;
     memcpy(report + 1, enc, 63);
-    return IOHIDDeviceSetReport(gHidDev, kIOHIDReportTypeOutput, 0x55, report, sizeof(report)) == kIOReturnSuccess;
+    IOHIDDeviceSetReport(dev, kIOHIDReportTypeOutput, 0x55, report, sizeof(report));
 }
 
-static BOOL au05UlanziStudioRunning(void) {
+static BOOL au05ScanUlanziStudio(void) {
     for (NSRunningApplication *a in NSWorkspace.sharedWorkspace.runningApplications) {
         if (a.terminated) continue;
         NSString *bid = a.bundleIdentifier ?: @"";
@@ -103,49 +126,54 @@ static BOOL au05UlanziStudioRunning(void) {
     return NO;
 }
 
+static BOOL au05UlanziStudioRunning(void) {
+    return gStudioRunningCached;
+}
+
 static void au05SendAuth(void) {
     gHidAuthNonce = arc4random();
     if (gHidAuthNonce == 0) gHidAuthNonce = 0x12345678;
     uint8_t p[9] = {0x06, 0x02, 0x05, 0x01, (uint8_t)(gHidAuthNonce & 0x0F)};
     memcpy(p + 5, &gHidAuthNonce, 4);
-    au05Send(p, sizeof(p));
+    au05SendAsync(p, sizeof(p));
     gHidLastAuthTry = NSProcessInfo.processInfo.systemUptime;
 }
 
 static void au05SendHeartbeat(void) {
     uint8_t p[] = {0x06, 0x01, 0x23, 0x00, 0x01};
-    au05Send(p, sizeof(p));
+    au05SendAsync(p, sizeof(p));
     gHidLastHeartbeat = NSProcessInfo.processInfo.systemUptime;
 }
 
 static void au05SendTakeover(BOOL take) {
+    if (!gHidDev) return;
     uint8_t p[] = {0x01, 0x01, 0x10, 0x00, (uint8_t)(take ? 0x03 : 0x00)};
-    if (au05Send(p, sizeof(p))) {
-        gHidTakenOver = take;
-        au05Log([NSString stringWithFormat:@"AU05 takeover=%d", take]);
-        au05OnStateChanged();
-    }
+    uint8_t h[] = {0x01, 0x0B, 0x89, 0x04, (uint8_t)(take ? 0x01 : 0x00)};
+    au05SendAsync(p, sizeof(p));
+    au05SendAsync(h, sizeof(h));
+    gHidTakenOver = take;
+    au05Log([NSString stringWithFormat:@"AU05 takeover=%d", take]);
+    au05OnStateChanged();
 }
 
 static void au05QueryBattery(void) {
     uint8_t p[] = {0x01, 0x01, 0x02, 0x01};
-    au05Send(p, sizeof(p));
+    au05SendAsync(p, sizeof(p));
     gHidLastBatteryPoll = NSProcessInfo.processInfo.systemUptime;
 }
 
 static void au05QueryLights(void) {
     uint8_t p[] = {0x01, 0x0B, 0x88, 0x01};
-    au05Send(p, sizeof(p));
+    au05SendAsync(p, sizeof(p));
     gHidLastLightPoll = NSProcessInfo.processInfo.systemUptime;
 }
 
-static void au05SetLightMode(uint8_t mode) {
+static void au05SetLightMode(uint8_t mode, BOOL sync) {
     uint8_t p[] = {0x01, 0x0B, 0x88, 0x04, 0x01, 0x00, mode};
-    au05Send(p, sizeof(p));
+    if (sync) au05SendSync(p, sizeof(p)); else au05SendAsync(p, sizeof(p));
 }
 
-// field: 0=work_type (0=off,1=solid,2=breathe), 1=work_time, 2=breathe_level, 3=breathe_brightness, 4=always_on_brightness
-static void au05SetLedField(uint8_t led, uint8_t field, uint8_t val) {
+static void au05SetLedField(uint8_t led, uint8_t field, uint8_t val, BOOL sync) {
     if (led >= 4 || field >= 5) return;
     uint8_t data[64] = {0};
     data[0] = 0x01;
@@ -156,7 +184,7 @@ static void au05SetLedField(uint8_t led, uint8_t field, uint8_t val) {
     data[5] = led;
     size_t off = 8 + 5 * (size_t)led + (size_t)field;
     if (off < sizeof(data)) data[off] = val;
-    au05Send(data, off + 1);
+    if (sync) au05SendSync(data, off + 1); else au05SendAsync(data, off + 1);
 }
 
 static void au05ApplyBreathing(BOOL active) {
@@ -165,19 +193,17 @@ static void au05ApplyBreathing(BOOL active) {
     if (active == gBreathingActive) return;
     gBreathingActive = active;
     if (active) {
-        // Switch knob halo (LED[3]) to visible breathing during active calls.
-        au05SetLightMode(2);
-        au05SetLedField(3, 2, 2);   // breathe speed level 2
-        au05SetLedField(3, 3, 20);  // full visible breathing brightness
-        au05SetLedField(3, 0, 2);   // work_type = breathe
+        au05SetLightMode(2, NO);
+        au05SetLedField(3, 2, 2, NO);
+        au05SetLedField(3, 3, 20, NO);
+        au05SetLedField(3, 0, 2, NO);
         au05Log(@"AU05 LED[3] -> breathe (call active)");
     } else {
-        // Restore user's exact original knob halo & mode.
-        au05SetLedField(3, 2, gOrigKnobBreatheLevel);
-        au05SetLedField(3, 3, gOrigKnobBreatheBright);
-        au05SetLedField(3, 4, gOrigKnobSolidBright);
-        au05SetLedField(3, 0, gOrigKnobWorkType);
-        au05SetLightMode(gOrigLightMode);
+        au05SetLedField(3, 2, gOrigKnobBreatheLevel, NO);
+        au05SetLedField(3, 3, gOrigKnobBreatheBright, NO);
+        au05SetLedField(3, 4, gOrigKnobSolidBright, NO);
+        au05SetLedField(3, 0, gOrigKnobWorkType, NO);
+        au05SetLightMode(gOrigLightMode, NO);
         au05Log([NSString stringWithFormat:@"AU05 LED[3] -> restored mode=%d type=%d", gOrigLightMode, gOrigKnobWorkType]);
     }
 }
@@ -199,9 +225,8 @@ static void au05OnReport(void *ctx, IOReturn res, void *sender, IOHIDReportType 
     au05TeaDecrypt(dec, enc);
 
     uint8_t msgType = dec[0] & 0x1F;
-    BOOL isReply = (dec[0] & 0x80) != 0;
+    BOOL isReply = (dec[3] & 0x10) != 0;
 
-    // Dongle challenge-response auth reply (06 02 05)
     if (msgType == 0x06 && isReply && (dec[1] & 0x0F) == 0x02 && dec[2] == 0x05) {
         uint8_t idx = dec[4];
         if (idx < 16) {
@@ -212,7 +237,7 @@ static void au05OnReport(void *ctx, IOReturn res, void *sender, IOHIDReportType 
                 gHidAuthed = YES;
                 au05SendHeartbeat();
                 au05Log(@"AU05 auth OK");
-                if (!gHidNoTakeoverFlag && !au05UlanziStudioRunning()) {
+                if (!gHidNoTakeoverFlag && !gStudioRunningCached) {
                     au05SendTakeover(YES);
                 }
                 au05QueryBattery();
@@ -222,30 +247,30 @@ static void au05OnReport(void *ctx, IOReturn res, void *sender, IOHIDReportType 
         return;
     }
 
-    // Battery reply (01 01 02 11)
     if (msgType == 0x01 && (dec[1] & 0x0F) == 0x01 && dec[2] == 0x02 && (dec[3] & 0x10)) {
         int mv = dec[4] | (dec[5] << 8);
         int pct = dec[6] | (dec[7] << 8);
         if (pct >= 0 && pct <= 100 && mv >= 2000 && mv <= 5000) {
+            BOOL changed = (au05BatteryPct != pct || au05Charging != (dec[10] != 0));
             au05BatteryPct = pct;
             au05Charging = (dec[10] != 0);
-            au05OnStateChanged();
+            if (changed) au05OnStateChanged();
         }
         return;
     }
 
-    // Battery async notice (0b 7b)
     if (msgType == 0x0B && dec[1] == 0x7B && dec[5] <= 100) {
         int mv = dec[2] | (dec[3] << 8);
         if (mv >= 2000 && mv <= 5000) {
+            BOOL chg = (dec[4] & 0x08) != 0;
+            BOOL changed = (au05BatteryPct != dec[5] || au05Charging != chg);
             au05BatteryPct = dec[5];
-            au05Charging = (dec[4] & 0x08) != 0;
-            au05OnStateChanged();
+            au05Charging = chg;
+            if (changed) au05OnStateChanged();
         }
         return;
     }
 
-    // Indicator lights reply (01 0b 88 11)
     if (msgType == 0x01 && (dec[1] & 0x0F) == 0x0B && dec[2] == 0x88 && dec[3] == 0x11) {
         if (!gLightsLoaded) {
             gOrigLightMode = dec[6];
@@ -262,12 +287,20 @@ static void au05OnReport(void *ctx, IOReturn res, void *sender, IOHIDReportType 
         return;
     }
 
-    // Raw key/knob notification (0b 10 [fixedFunc] [status] [physicalIndex])
-    if (msgType == 0x0B && dec[1] == 0x10 && gHidTakenOver && !au05UlanziStudioRunning()) {
-        static const uint8_t kExpected[6] = {0x6F, 0x70, 0x71, 0x6E, 0x72, 0x73};
-        uint8_t phys = dec[4], status = dec[3];
-        if (phys < 6 && dec[2] == kExpected[phys] && status != 0) {
-            // Map hardware control -> Dial Input enum:
+    if (msgType == 0x0B && (dec[1] == 0x0B || dec[1] == 0xF0)) {
+        BOOL linked = (dec[1] == 0xF0) || ((dec[2] & 1) != 0);
+        if (linked && gHidAuthed && !gHidNoTakeoverFlag && !gStudioRunningCached) {
+            au05SendTakeover(YES);
+            au05QueryBattery();
+            if (!gLightsLoaded) au05QueryLights();
+        }
+        return;
+    }
+
+    // Raw key/knob notification (zero disk logging here so rapid knob turns stay 60fps silky!)
+    if (msgType == 0x0B && dec[1] == 0x10) {
+        uint8_t status = dec[3], phys = dec[4];
+        if (gHidTakenOver && !gStudioRunningCached && phys < 6 && status != 0) {
             // 0=Talk -> Menu, 1=Confirm -> Confirm, 2=Cancel -> Cross,
             // 3=KnobPress -> Push, 4=KnobRight -> Right, 5=KnobLeft -> Left
             static const Input kMap[6] = {Menu, Confirm, Cross, Push, Right, Left};
@@ -276,18 +309,28 @@ static void au05OnReport(void *ctx, IOReturn res, void *sender, IOHIDReportType 
     }
 }
 
+static void au05RefreshStudioPresence(void) {
+    BOOL up = au05ScanUlanziStudio();
+    if (up == gStudioRunningCached) return;
+    gStudioRunningCached = up;
+    if (!gHidDev || gHidNoTakeoverFlag) return;
+    if (up && gHidTakenOver) au05SendTakeover(NO);
+    else if (!up) {
+        if (gHidAuthed) au05SendTakeover(YES);
+        else au05SendAuth();
+    }
+}
+
 static void au05Tick(void) {
     if (!gHidDev) return;
     double t = NSProcessInfo.processInfo.systemUptime;
-    BOOL studioUp = au05UlanziStudioRunning();
-
     if (!gHidNoTakeoverFlag) {
         if (!gHidAuthed) {
-            if (!studioUp && t - gHidLastAuthTry >= 1.5) au05SendAuth();
+            if (!gStudioRunningCached && t - gHidLastAuthTry >= 1.5) au05SendAuth();
         } else {
             if (t - gHidLastHeartbeat >= 1.0) au05SendHeartbeat();
-            if (studioUp && gHidTakenOver) au05SendTakeover(NO);
-            else if (!studioUp && !gHidTakenOver) au05SendTakeover(YES);
+            if (gStudioRunningCached && gHidTakenOver) au05SendTakeover(NO);
+            else if (!gStudioRunningCached && !gHidTakenOver) au05SendTakeover(YES);
         }
     }
     if (t - gHidLastBatteryPoll >= 60.0) au05QueryBattery();
@@ -306,7 +349,7 @@ static void au05OnMatch(void *ctx, IOReturn res, void *sender, IOHIDDeviceRef de
     au05Log(@"AU05 HID connected");
     au05QueryBattery();
     au05QueryLights();
-    if (!gHidNoTakeoverFlag && !au05UlanziStudioRunning()) au05SendAuth();
+    if (!gHidNoTakeoverFlag && !gStudioRunningCached) au05SendAuth();
     au05OnStateChanged();
 }
 
@@ -326,9 +369,28 @@ static void au05OnRemove(void *ctx, IOReturn res, void *sender, IOHIDDeviceRef d
 
 static void au05StartHID(BOOL noTakeover) {
     gHidNoTakeoverFlag = noTakeover;
+    if (!gHidWriteQ) gHidWriteQ = dispatch_queue_create("local.clear.vibevoice.au05hid", DISPATCH_QUEUE_SERIAL);
+    gStudioRunningCached = au05ScanUlanziStudio();
     id saved = [NSUserDefaults.standardUserDefaults objectForKey:@"au05CallBreathing"];
     if (saved) gBreathingEnabled = [saved boolValue];
     if (gHidMgr) return;
+
+    NSNotificationCenter *wc = NSWorkspace.sharedWorkspace.notificationCenter;
+    [wc addObserverForName:NSWorkspaceDidLaunchApplicationNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification * __unused n) {
+        au05RefreshStudioPresence();
+    }];
+    [wc addObserverForName:NSWorkspaceDidTerminateApplicationNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification * __unused n) {
+        au05RefreshStudioPresence();
+    }];
+    [wc addObserverForName:NSWorkspaceDidWakeNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification * __unused n) {
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 800 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+            if (gHidDev && !gHidNoTakeoverFlag && !gStudioRunningCached) {
+                gHidAuthed = NO; gHidTakenOver = NO;
+                au05SendAuth();
+            }
+        });
+    }];
+
     gHidMgr = IOHIDManagerCreate(kCFAllocatorDefault, kIOHIDOptionsTypeNone);
     NSDictionary *match = @{
         @kIOHIDVendorIDKey: @0xFFF1,
@@ -340,7 +402,7 @@ static void au05StartHID(BOOL noTakeover) {
     IOHIDManagerRegisterDeviceRemovalCallback(gHidMgr, au05OnRemove, NULL);
     IOHIDManagerScheduleWithRunLoop(gHidMgr, CFRunLoopGetCurrent(), kCFRunLoopDefaultMode);
     IOReturn kr = IOHIDManagerOpen(gHidMgr, kIOHIDOptionsTypeNone);
-    au05Log([NSString stringWithFormat:@"AU05 HID manager open kr=0x%x noTakeover=%d", kr, noTakeover]);
+    au05Log([NSString stringWithFormat:@"AU05 HID manager open kr=0x%x noTakeover=%d studio=%d", kr, noTakeover, gStudioRunningCached]);
     [gHidTickTimer invalidate];
     gHidTickTimer = [NSTimer scheduledTimerWithTimeInterval:1.0 repeats:YES block:^(NSTimer * __unused t) {
         au05Tick();
@@ -351,8 +413,21 @@ static void au05StopHID(void) {
     [gHidTickTimer invalidate];
     gHidTickTimer = nil;
     if (gHidDev) {
-        if (gBreathingActive) au05ApplyBreathing(NO);
-        if (gHidTakenOver) au05SendTakeover(NO);
+        if (gBreathingActive && gLightsLoaded) {
+            au05SetLedField(3, 2, gOrigKnobBreatheLevel, YES);
+            au05SetLedField(3, 3, gOrigKnobBreatheBright, YES);
+            au05SetLedField(3, 4, gOrigKnobSolidBright, YES);
+            au05SetLedField(3, 0, gOrigKnobWorkType, YES);
+            au05SetLightMode(gOrigLightMode, YES);
+            gBreathingActive = NO;
+        }
+        if (gHidTakenOver) {
+            uint8_t p[] = {0x01, 0x01, 0x10, 0x00, 0x00};
+            uint8_t h[] = {0x01, 0x0B, 0x89, 0x04, 0x00};
+            au05SendSync(p, sizeof(p));
+            au05SendSync(h, sizeof(h));
+            gHidTakenOver = NO;
+        }
     }
     if (gHidMgr) {
         IOHIDManagerClose(gHidMgr, kIOHIDOptionsTypeNone);
