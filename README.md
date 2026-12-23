@@ -32,9 +32,13 @@
 
 ## 硬件与按键联动（Ulanzi AU05 Vibe Key）
 
-![Ulanzi AU05 Vibe Key 概念示意图](docs/hero-au05.jpg)
+适配硬件：**[Ulanzi AU05 Vibe Key](https://www.ulanzi.com/products/au05-vibe-key-ai-voice-input-keypad-i018)**（`11.2 × 3.0 × 2.8 cm`，约 `84 g`，CNC 铝合金竖握机身，1 枚大尺寸可按压旋钮 + 3 枚竖排热插拔机械键 + 顶部麦克风 + 底部 USB-C / 磁吸背板 + USB-C 无线接收器）。
 
-> *说明：上图为 Ulanzi AU05 Vibe Key（CNC 铝合金机身、3 枚机械键、1 枚可按压滚花旋钮及 USB-C 无线接收器）概念示意渲染图，非 Ulanzi 官方产品图。*
+| 实机正视图（带暖黄背光环） | 搭配 Mac 键盘旋钮操作 |
+| :---: | :---: |
+| <img src="docs/au05-hero.webp" width="320" alt="Ulanzi AU05 Vibe Key 实机图"> | <img src="docs/au05-knob.webp" width="320" alt="Ulanzi AU05 Vibe Key 旋钮操作图"> |
+
+> *说明：本项目为非官方开源工具，与 Ulanzi 及上述各 AI 助手品牌无隶属关系；以上硬件产品图来自 [Ulanzi 官网](https://www.ulanzi.com/products/au05-vibe-key-ai-voice-input-keypad-i018)，版权归 Ulanzi 所有，仅作适配硬件说明展示。*
 
 连接链路：**Ulanzi AU05** → USB-C 无线接收器 → **Ulanzi Studio**（`.vvdialau05` 文件事件） → **VibeVoice Dial**（Metal GPU 渲染 + Accessibility API 控制）
 
