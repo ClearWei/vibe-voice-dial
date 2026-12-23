@@ -2,14 +2,14 @@
 
 基于 **macOS Metal 3D 体积流体着色器（Siri 风光云）** 的硬件联动语音启动器，配合 **Ulanzi（优篮子）AU05 Vibe Key**（3 颗机械键 + 1 颗可按压滚花旋钮 + USB-C 无线接收器）实现一键呼出、旋转切换、静音/恢复与挂断控制。
 
-![VibeVoice Dial Overview](docs/overview.png)
+![VibeVoice Dial Overview](docs/overview-au05.png)
 
 ## 宣传演示
 
 - **高清宣传视频（19 秒，含硬件联动 + 六目标轮转 + 一键安装）**：[`docs/demo.mp4`](docs/demo.mp4)（也可在 Release 附件中下载）
 - **动态预览**：
 
-![VibeVoice Dial Demo](docs/demo.gif)
+![VibeVoice Dial Demo](docs/demo-hq.gif)
 
 ## 支持的 6 个语音助手
 
