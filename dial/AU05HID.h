@@ -29,7 +29,9 @@ static NSTimer *gHidTickTimer = nil;
 static double gHidLastBatteryPoll = 0;
 static double gHidLastAuthTry = 0;
 static double gHidLastHeartbeat = 0;
+static double gHidLastHeartbeatRx = 0;
 static double gHidLastLightPoll = 0;
+static uint8_t gActiveBtnMask = 0;
 
 // Saved original indicator lights (mode + LED[3] knob halo fields)
 static BOOL gLightsLoaded = NO;
@@ -94,6 +96,8 @@ static void au05SendAsync(const uint8_t *payload, size_t len) {
         memcpy(report + 1, pkt.bytes, 63);
         if (gHidDev == dev) {
             IOHIDDeviceSetReport(dev, kIOHIDReportTypeOutput, 0x55, report, sizeof(report));
+            // 25ms inter-packet pacing on background queue prevents the 2.4GHz dongle from dropping back-to-back writes.
+            usleep(25000);
         }
         CFRelease(dev);
     });
@@ -109,6 +113,7 @@ static void au05SendSync(const uint8_t *payload, size_t len) {
     report[0] = 0x55;
     memcpy(report + 1, enc, 63);
     IOHIDDeviceSetReport(dev, kIOHIDReportTypeOutput, 0x55, report, sizeof(report));
+    usleep(25000);
 }
 
 static BOOL au05ScanUlanziStudio(void) {
@@ -187,25 +192,30 @@ static void au05SetLedField(uint8_t led, uint8_t field, uint8_t val, BOOL sync) 
     if (sync) au05SendSync(data, off + 1); else au05SendAsync(data, off + 1);
 }
 
-static void au05ApplyBreathing(BOOL active) {
-    if (!gHidDev || !gLightsLoaded) return;
-    if (active && !gBreathingEnabled) active = NO;
-    if (active == gBreathingActive) return;
-    gBreathingActive = active;
-    if (active) {
-        au05SetLightMode(2, NO);
-        au05SetLedField(3, 2, 2, NO);
-        au05SetLedField(3, 3, 20, NO);
-        au05SetLedField(3, 0, 2, NO);
-        au05Log(@"AU05 LED[3] -> breathe (call active)");
+static void au05ApplyKnobLight(BOOL breathing, BOOL sync) {
+    if (!gHidDev) return;
+    // mode=2 (per-LED work mode), work_time=255 (stay lit continuously, never turn off after 10s!)
+    au05SetLightMode(2, sync);
+    au05SetLedField(3, 1, 255, sync); // work_time = 255 (continuous)
+    if (breathing) {
+        au05SetLedField(3, 2, 2, sync);   // breathe speed level 2
+        au05SetLedField(3, 3, 20, sync);  // visible breathing brightness
+        au05SetLedField(3, 0, 2, sync);   // work_type = breathe
     } else {
-        au05SetLedField(3, 2, gOrigKnobBreatheLevel, NO);
-        au05SetLedField(3, 3, gOrigKnobBreatheBright, NO);
-        au05SetLedField(3, 4, gOrigKnobSolidBright, NO);
-        au05SetLedField(3, 0, gOrigKnobWorkType, NO);
-        au05SetLightMode(gOrigLightMode, NO);
-        au05Log([NSString stringWithFormat:@"AU05 LED[3] -> restored mode=%d type=%d", gOrigLightMode, gOrigKnobWorkType]);
+        au05SetLedField(3, 4, gOrigKnobSolidBright > 0 ? gOrigKnobSolidBright : 20, sync);
+        au05SetLedField(3, 0, 1, sync);   // work_type = solid
     }
+}
+
+static void au05ApplyBreathing(BOOL active) {
+    if (active && !gBreathingEnabled) active = NO;
+    BOOL changed = (active != gBreathingActive);
+    gBreathingActive = active;
+    if (!gHidDev || !gLightsLoaded || gHidNoTakeoverFlag || gStudioRunningCached) return;
+    if (!changed) return;
+    au05ApplyKnobLight(active, NO);
+    au05Log(active ? @"AU05 LED[3] -> breathe (work_time=255, call active)"
+                   : @"AU05 LED[3] -> solid (work_time=255, idle)");
 }
 
 static void au05SetBreathingEnabled(BOOL enabled) {
@@ -227,6 +237,12 @@ static void au05OnReport(void *ctx, IOReturn res, void *sender, IOHIDReportType 
     uint8_t msgType = dec[0] & 0x1F;
     BOOL isReply = (dec[3] & 0x10) != 0;
 
+    // Dongle heartbeat reply (06 01 23)
+    if (msgType == 0x06 && (dec[1] & 0x0F) == 0x01 && dec[2] == 0x23) {
+        gHidLastHeartbeatRx = NSProcessInfo.processInfo.systemUptime;
+        return;
+    }
+
     if (msgType == 0x06 && isReply && (dec[1] & 0x0F) == 0x02 && dec[2] == 0x05) {
         uint8_t idx = dec[4];
         if (idx < 16) {
@@ -235,6 +251,7 @@ static void au05OnReport(void *ctx, IOReturn res, void *sender, IOHIDReportType 
             uint32_t echoed = raw ^ kAU05AuthKeys[idx];
             if (echoed == gHidAuthNonce) {
                 gHidAuthed = YES;
+                gHidLastHeartbeatRx = NSProcessInfo.processInfo.systemUptime;
                 au05SendHeartbeat();
                 au05Log(@"AU05 auth OK");
                 if (!gHidNoTakeoverFlag && !gStudioRunningCached) {
@@ -279,32 +296,58 @@ static void au05OnReport(void *ctx, IOReturn res, void *sender, IOHIDReportType 
             gOrigKnobWorkTime = dec[o + 1];
             gOrigKnobBreatheLevel = dec[o + 2];
             gOrigKnobBreatheBright = dec[o + 3];
-            gOrigKnobSolidBright = dec[o + 4];
+            gOrigKnobSolidBright = dec[o + 4] > 0 ? dec[o + 4] : 20;
             gLightsLoaded = YES;
-            au05Log([NSString stringWithFormat:@"AU05 lights saved mode=%d knobType=%d br=%d/%d",
-                     gOrigLightMode, gOrigKnobWorkType, gOrigKnobBreatheBright, gOrigKnobSolidBright]);
+            au05Log([NSString stringWithFormat:@"AU05 lights saved mode=%d knobType=%d wt=%d br=%d/%d",
+                     gOrigLightMode, gOrigKnobWorkType, gOrigKnobWorkTime, gOrigKnobBreatheBright, gOrigKnobSolidBright]);
+            // Ensure knob halo stays continuously lit (solid when idle, breathing when active) instead of timing out at 10s.
+            if (!gHidNoTakeoverFlag && !gStudioRunningCached) {
+                au05ApplyKnobLight(gBreathingActive, NO);
+            }
         }
         return;
     }
 
-    if (msgType == 0x0B && (dec[1] == 0x0B || dec[1] == 0xF0)) {
-        BOOL linked = (dec[1] == 0xF0) || ((dec[2] & 1) != 0);
-        if (linked && gHidAuthed && !gHidNoTakeoverFlag && !gStudioRunningCached) {
+    if (msgType == 0x0B && (dec[1] == 0x0B || dec[1] == 0xF0 || dec[1] == 0x0D)) {
+        BOOL woke = (dec[1] == 0xF0) || (dec[1] == 0x0B && (dec[2] & 1) != 0) || (dec[1] == 0x0D && dec[2] == 0);
+        if (!woke) {
+            gActiveBtnMask = 0;
+        }
+        if (woke && gHidAuthed && !gHidNoTakeoverFlag && !gStudioRunningCached) {
+            gActiveBtnMask = 0;
+            au05Log([NSString stringWithFormat:@"AU05 link/wake notice 0x%02x val=%d -> re-sync takeover & lights", dec[1], dec[2]]);
             au05SendTakeover(YES);
             au05QueryBattery();
-            if (!gLightsLoaded) au05QueryLights();
+            if (gLightsLoaded) au05ApplyKnobLight(gBreathingActive, NO);
+            else au05QueryLights();
         }
         return;
     }
 
-    // Raw key/knob notification (zero disk logging here so rapid knob turns stay 60fps silky!)
+    // Raw key/knob notification: strict rising-edge dedupe for buttons (0..3) and pulse handling for knob (4..5).
     if (msgType == 0x0B && dec[1] == 0x10) {
+        gHidLastHeartbeatRx = NSProcessInfo.processInfo.systemUptime;
         uint8_t status = dec[3], phys = dec[4];
-        if (gHidTakenOver && !gStudioRunningCached && phys < 6 && status != 0) {
-            // 0=Talk -> Menu, 1=Confirm -> Confirm, 2=Cancel -> Cross,
-            // 3=KnobPress -> Push, 4=KnobRight -> Right, 5=KnobLeft -> Left
-            static const Input kMap[6] = {Menu, Confirm, Cross, Push, Right, Left};
-            au05OnInput(kMap[phys]);
+        if (phys < 6 && status <= 1) {
+            if (phys >= 4) {
+                if (status == 1 && gHidTakenOver && !gStudioRunningCached) {
+                    static const Input kRot[2] = {Right, Left};
+                    au05OnInput(kRot[phys - 4]);
+                }
+            } else {
+                uint8_t bit = (uint8_t)(1u << phys);
+                if (status == 1) {
+                    if (!(gActiveBtnMask & bit)) {
+                        gActiveBtnMask |= bit;
+                        if (gHidTakenOver && !gStudioRunningCached) {
+                            static const Input kBtn[4] = {Menu, Confirm, Cross, Push};
+                            au05OnInput(kBtn[phys]);
+                        }
+                    }
+                } else {
+                    gActiveBtnMask &= (uint8_t)(~bit);
+                }
+            }
         }
     }
 }
@@ -328,13 +371,22 @@ static void au05Tick(void) {
         if (!gHidAuthed) {
             if (!gStudioRunningCached && t - gHidLastAuthTry >= 1.5) au05SendAuth();
         } else {
+            // Heartbeat watchdog: if dongle stops replying for >6s, re-auth & re-takeover automatically.
+            if (!gStudioRunningCached && gHidLastHeartbeatRx > 0 && t - gHidLastHeartbeatRx > 6.0) {
+                au05Log(@"AU05 heartbeat timeout -> re-auth");
+                gHidAuthed = NO;
+                gHidTakenOver = NO;
+                gActiveBtnMask = 0;
+                au05SendAuth();
+                return;
+            }
             if (t - gHidLastHeartbeat >= 1.0) au05SendHeartbeat();
             if (gStudioRunningCached && gHidTakenOver) au05SendTakeover(NO);
             else if (!gStudioRunningCached && !gHidTakenOver) au05SendTakeover(YES);
         }
     }
     if (t - gHidLastBatteryPoll >= 60.0) au05QueryBattery();
-    if (!gLightsLoaded && t - gHidLastLightPoll >= 10.0) au05QueryLights();
+    if (!gLightsLoaded && t - gHidLastLightPoll >= 5.0) au05QueryLights();
 }
 
 static void au05OnMatch(void *ctx, IOReturn res, void *sender, IOHIDDeviceRef dev) {
@@ -344,7 +396,8 @@ static void au05OnMatch(void *ctx, IOReturn res, void *sender, IOHIDDeviceRef de
     gHidAuthed = NO;
     gHidTakenOver = NO;
     gLightsLoaded = NO;
-    gBreathingActive = NO;
+    gActiveBtnMask = 0;
+    gHidLastHeartbeatRx = 0;
     IOHIDDeviceRegisterInputReportCallback(dev, gHidInBuf, sizeof(gHidInBuf), au05OnReport, NULL);
     au05Log(@"AU05 HID connected");
     au05QueryBattery();
@@ -360,7 +413,8 @@ static void au05OnRemove(void *ctx, IOReturn res, void *sender, IOHIDDeviceRef d
     gHidAuthed = NO;
     gHidTakenOver = NO;
     gLightsLoaded = NO;
-    gBreathingActive = NO;
+    gActiveBtnMask = 0;
+    gHidLastHeartbeatRx = 0;
     au05BatteryPct = -1;
     au05Charging = NO;
     au05Log(@"AU05 HID disconnected");
@@ -413,12 +467,8 @@ static void au05StopHID(void) {
     [gHidTickTimer invalidate];
     gHidTickTimer = nil;
     if (gHidDev) {
-        if (gBreathingActive && gLightsLoaded) {
-            au05SetLedField(3, 2, gOrigKnobBreatheLevel, YES);
-            au05SetLedField(3, 3, gOrigKnobBreatheBright, YES);
-            au05SetLedField(3, 4, gOrigKnobSolidBright, YES);
-            au05SetLedField(3, 0, gOrigKnobWorkType, YES);
-            au05SetLightMode(gOrigLightMode, YES);
+        if (gLightsLoaded && !gHidNoTakeoverFlag && !gStudioRunningCached) {
+            au05ApplyKnobLight(NO, YES);
             gBreathingActive = NO;
         }
         if (gHidTakenOver) {

@@ -497,9 +497,11 @@ static DialOverlayView *gOverlayView=nil;
 @end
 
 static NSTimer *dismiss;
+static BOOL panelShowingDial=NO;
 static void stopDialAnimation(void){
     [animTimer invalidate];
     animTimer=nil;
+    panelShowingDial=NO;
     if(gCloudView)gCloudView.hidden=YES;
 }
 static void dialFrameStep(void){
@@ -554,21 +556,23 @@ static void startDialAnimation(BOOL opening){
     if(opening)dialFrameStep();
 }
 static void showPanel(NSString *text,BOOL confirmation){
-    BOOL wasVisible=(panel&&panel.visible&&state.visible&&!text);
     message=text;
     [dismiss invalidate];
     if(!panel){
         panel=[[NSPanel alloc] initWithContentRect:NSZeroRect styleMask:NSWindowStyleMaskBorderless|NSWindowStyleMaskNonactivatingPanel backing:NSBackingStoreBuffered defer:NO];
         panel.opaque=NO;panel.backgroundColor=NSColor.clearColor;panel.hasShadow=NO;
-        panel.level=NSStatusWindowLevel;panel.ignoresMouseEvents=YES;
+        panel.level=NSPopUpMenuWindowLevel;panel.ignoresMouseEvents=YES;
         panel.collectionBehavior=NSWindowCollectionBehaviorCanJoinAllSpaces|NSWindowCollectionBehaviorFullScreenAuxiliary;
         panel.contentView=[Face new];
     }
     [(Face *)panel.contentView ensureSubviews];
 
-    // FAST PATH: dial is already visible & user is spinning the knob!
-    // Never call setFrame:display:YES or kill/restart animTimer on knob turns.
-    if(state.visible&&wasVisible){
+    // FAST PATH: ONLY when the full 580x580 dial is genuinely already visible and animating!
+    // Never take fast path when transitioning from a 460x56 toast or hidden window.
+    BOOL dialAlreadyOpen=(panel&&panel.visible&&panelShowingDial&&
+                          panel.frame.size.width>=579.0&&panel.frame.size.height>=579.0&&
+                          gCloudView&&!gCloudView.hidden&&animTimer!=nil);
+    if(state.visible&&dialAlreadyOpen){
         overlayDirty=YES;
         [gOverlayView setNeedsDisplay:YES];
         dismiss=[NSTimer scheduledTimerWithTimeInterval:18 repeats:NO block:^(NSTimer * __unused t){
@@ -579,14 +583,18 @@ static void showPanel(NSString *text,BOOL confirmation){
         return;
     }
 
-    NSRect r=NSScreen.mainScreen.frame;
+    NSScreen *scr=NSScreen.mainScreen?:NSScreen.screens.firstObject;
+    NSRect r=scr?scr.frame:NSMakeRect(0,0,1440,900);
     CGFloat w=state.visible?580:(confirmation?580:460),h=state.visible?580:56;
     [panel setFrame:NSMakeRect(NSMidX(r)-w/2,state.visible?NSMidY(r)-290:NSMaxY(r)-134,w,h) display:NO];
+    [panel layoutIfNeeded];
     if(state.visible){
         if(gCloudView){gCloudView.frame=NSMakeRect(0,0,580,580);gCloudView.hidden=NO;}
-        if(gOverlayView)gOverlayView.frame=NSMakeRect(0,0,580,580);
+        if(gOverlayView){gOverlayView.frame=NSMakeRect(0,0,580,580);[gOverlayView setNeedsDisplay:YES];}
         [panel orderFrontRegardless];
         startDialAnimation(YES);
+        panelShowingDial=(panel.visible&&animTimer!=nil);
+        [gOverlayView displayIfNeeded];
     }else{
         stopDialAnimation();
         if(gOverlayView){gOverlayView.frame=NSMakeRect(0,0,w,h);[gOverlayView setNeedsDisplay:YES];}

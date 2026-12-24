@@ -613,7 +613,7 @@ static void au05OnStateChanged(void){
     gStatusItem.button.title=@"✦";
     gStatusItem.button.toolTip=@"VibeVoice Dial";
     NSMenu *m=[NSMenu new];
-    NSMenuItem *hdr=[[NSMenuItem alloc] initWithTitle:@"VibeVoice Dial v11.2（单应用独立版）" action:nil keyEquivalent:@""];
+    NSMenuItem *hdr=[[NSMenuItem alloc] initWithTitle:@"VibeVoice Dial v11.4（单应用独立版）" action:nil keyEquivalent:@""];
     hdr.enabled=NO;[m addItem:hdr];
     gStatusLine=[[NSMenuItem alloc] initWithTitle:@"AU05: 探测中…" action:nil keyEquivalent:@""];
     gStatusLine.enabled=NO;[m addItem:gStatusLine];
@@ -630,6 +630,13 @@ static void au05OnStateChanged(void){
     updateStatusMenu();
     // Pre-compile Metal fluid pipeline off the main thread so the 1st dial pop has 0ms shader lag.
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY,0),^{ initMetalCore(); });
+    // One-shot startup call sync so knob breathing matches any already-active call on launch.
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,1200*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
+        if(AXIsProcessTrusted()){
+            Call c=probe();
+            if(c>=Codex)cacheLiveCall(c);
+        }
+    });
 }
 -(void)applicationWillTerminate:(NSNotification *)note{
     (void)note;
@@ -656,7 +663,7 @@ static void au05OnStateChanged(void){
             @"Label":@"local.clear.vibevoice.dial",
             @"ProgramArguments":@[exe],
             @"RunAtLoad":@YES,
-            @"KeepAlive":@NO
+            @"KeepAlive":@{@"SuccessfulExit":@NO}
         };
         [plist writeToFile:lp atomically:YES];
     }
@@ -761,6 +768,18 @@ int main(int argc,char **argv){@autoreleasepool{
         printf("%s",report.UTF8String);
         [report writeToFile:[base() stringByAppendingPathComponent:@"probe.txt"] atomically:YES encoding:NSUTF8StringEncoding error:nil];return 0;
     }
+    if(argc==2&&!strcmp(argv[1],"--selftest")){
+        BOOL mtlOk=initMetalCore();
+        BOOL axOk=AXIsProcessTrusted();
+        au05StartHID(YES);
+        CFRunLoopRunInMode(kCFRunLoopDefaultMode,1.6,false);
+        printf("metal=%d trusted=%d hidConnected=%d studioRunning=%d battery=%d lightsLoaded=%d origMode=%d origKnobType=%d origKnobWorkTime=%d\n",
+               mtlOk,axOk,au05IsConnected(),au05UlanziStudioRunning(),
+               au05BatteryPct,gLightsLoaded,gOrigLightMode,gOrigKnobWorkType,gOrigKnobWorkTime);
+        BOOL pass=mtlOk&&axOk&&(!au05IsConnected()||(au05BatteryPct>=0&&gLightsLoaded));
+        au05StopHID();
+        return pass?0:1;
+    }
     if(argc==2&&!strcmp(argv[1],"--hid-probe")){
         au05StartHID(YES);
         CFRunLoopRunInMode(kCFRunLoopDefaultMode,1.5,false);
@@ -778,6 +797,17 @@ int main(int argc,char **argv){@autoreleasepool{
         NSImage *img=[[NSImage alloc] initWithSize:NSMakeSize(580,580)];
         [img lockFocus];[[[Face alloc]initWithFrame:NSMakeRect(0,0,580,580)] drawRect:NSZeroRect];[img unlockFocus];
         [[[NSBitmapImageRep imageRepWithData:img.TIFFRepresentation] representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:(argc>=3?@(argv[2]):[base() stringByAppendingPathComponent:@"preview.png"]) atomically:YES];return 0;
+    }
+    // Single-instance guard: avoid two Dial processes competing on the AU05 HID channel.
+    NSString *myBid=NSBundle.mainBundle.bundleIdentifier;
+    if(myBid.length){
+        pid_t me=getpid();
+        for(NSRunningApplication *other in [NSRunningApplication runningApplicationsWithBundleIdentifier:myBid]){
+            if(other.processIdentifier!=me&&!other.terminated){
+                logEvent([NSString stringWithFormat:@"Single-instance guard: existing pid=%d -> exiting",other.processIdentifier]);
+                return 0;
+            }
+        }
     }
     static Delegate *delegate;delegate=[Delegate new];NSApp.delegate=delegate;
     [NSApp run];return 0;

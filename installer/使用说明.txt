@@ -1,4 +1,4 @@
-VibeVoice Dial v11.2（单应用独立版 · Ulanzi AU05）安装说明
+VibeVoice Dial v11.4（单应用独立版 · Ulanzi AU05）安装说明
 
 只需 1 个应用：/Applications/VibeVoice Dial.app
 - 无需 Ulanzi Studio（直连 HID，退出 Ulanzi Studio 后 1~2 秒自动接管）

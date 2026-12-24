@@ -6,20 +6,22 @@
 
 ## 宣传演示
 
-- **高清宣传视频（19 秒，无声 MP4）**：[demo.mp4](https://github.com/ClearWei/vibe-voice-dial/releases/download/v11.2/demo.mp4)（仓库内 `docs/demo.mp4`）
+- **高清宣传视频（19 秒，无声 MP4）**：[demo.mp4](https://github.com/ClearWei/vibe-voice-dial/releases/download/v11.4/demo.mp4)（仓库内 `docs/demo.mp4`）
 - **高清动态预览（960px / 15fps / 256 色）**：
 
 ![VibeVoice Dial Demo](docs/demo-hq.gif)
 
-## v11.2 重大升级：真正「一个 App 搞定一切」
+## v11.4 重大升级：真正「一个 App 搞定一切」+ 健壮性加固与自检
 
-- **单一应用（`/Applications/VibeVoice Dial.app`）**：彻底合并移除旧版 `GrokVoice.app`、`VibeVoice.app` 以及 8 个 AppleScript 启动器，直接装进 `/Applications/`，系统「辅助功能」一眼可见。
+- **单一应用（`/Applications/VibeVoice Dial.app`）**：彻底合并移除旧版 `GrokVoice.app`、`VibeVoice.app` 以及 8 个 AppleScript 启动器，直接装进 `/Applications/`，系统「辅助功能」一眼可见；内置**单实例防重保护**，杜绝双进程抢 HID。
+- **纯 GPU 零回读 60fps 流体圆盘（`dial/Panel.h`）**：基于 `CAMetalLayer` 渲染 3D 流体云，关闭后空闲 CPU `0.0%`；修复挂断提示条（Toast）未消失时立刻按旋钮导致圆盘未展开的瞬态切换缺陷。
 - **直连 AU05 HID，摆脱 `Ulanzi Studio`（`dial/AU05HID.h`）**：
   - 直连 `0xFFF1:0x00DD`（`0xFFFC` 通道，Report ID `0x55`，TEA 加密），退出 `Ulanzi Studio` 后 1~2 秒自动握手接管全部 6 个硬件输入，退出应用时自动 `hand_back` 交还控制权。
-  - 若你仍同时开着 `Ulanzi Studio`，会自动切到**兼容模式**（不抢按键，仍提供电量显示与通话呼吸灯）。
-- **通话中旋钮光环呼吸灯**：检测到通话时自动把 AU05 旋钮光环（`LED[3]`）切为呼吸模式，挂断后自动恢复原来的灯光模式和亮度（菜单栏可一键开关）。
-- **实时电量显示**：圆盘中心与菜单栏 `✦` 菜单均实时显示 AU05 电量百分比及充电状态。
-- **菜单栏控制中心（`✦`）**：查看 AU05 连接模式与电量、打开圆盘、开关通话呼吸灯、跳转辅助功能授权、一键切换开机自启。
+  - **25ms 串行写入节流 + 6 秒心跳看门狗 + 唤醒重同步 + 按键上升沿去重**，解决 2.4GHz 接收器丢包与重复触发问题。
+  - 若你仍同时开着 `Ulanzi Studio`，会自动切到**兼容模式**（不抢按键，仍提供电量显示）。
+- **通话中旋钮光环常亮/呼吸灯修复**：将 `LED[3]` 的 `work_time` 设为 `255`（持续常亮，不再 10 秒自动熄灭；仅硬件 5 分钟无操作进入省电待机后按任意键唤醒），通话自动切呼吸、挂断恢复常亮。
+- **内置 `--selftest` 自检与自动化测试**：支持 `Dial --selftest` 及 `dial/qa_check.sh` 离线状态机、TEA 加解密、按键去重一键校验。
+- **实时电量与菜单栏控制中心（`✦`）**：查看 AU05 连接模式与电量、打开圆盘、开关通话呼吸灯、跳转辅助功能授权、一键切换开机自启（支持崩溃自恢复）。
 
 ## 一键安装（macOS，无需 Xcode）
 
@@ -31,7 +33,7 @@ curl -fsSL https://raw.githubusercontent.com/ClearWei/vibe-voice-dial/main/insta
 
 ### 方式二：下载 Release 安装包双击安装
 
-1. 前往 [Releases](https://github.com/ClearWei/vibe-voice-dial/releases/latest) 下载 `VibeVoice-Dial-Installer-v11.2-macOS.zip`。
+1. 前往 [Releases](https://github.com/ClearWei/vibe-voice-dial/releases/latest) 下载 `VibeVoice-Dial-Installer-v11.4-macOS.zip`。
 2. 解压后双击 **`一键安装.command`**，会自动把 **`VibeVoice Dial.app`** 装进 `/Applications/` 并高亮打开。
 3. 在「系统设置 → 隐私与安全性 → 辅助功能」勾选 **`VibeVoice Dial.app`**。
 4. 退出 `Ulanzi Studio`（若有运行），按 AU05 旋钮即可直接呼出圆盘！
@@ -102,8 +104,7 @@ docs/         宣传视频、高清 GIF、总览海报与六目标实机渲染�
 
 ```bash
 cd dial
-clang -O2 test.m -fobjc-arc -framework Foundation -o /tmp/vvdial-test && /tmp/vvdial-test
-clang -O2 Dial.m -fobjc-arc -framework Cocoa -framework CoreAudio -framework Metal -framework QuartzCore -framework IOKit -o /tmp/Dial
+./qa_check.sh
 ```
 
 ## License
