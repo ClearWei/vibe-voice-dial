@@ -36,6 +36,7 @@ static double gHidLastHeartbeat = 0;
 static double gHidLastHeartbeatRx = 0;
 static double gHidLastLightPoll = 0;
 static double gHidLastLinkPoll = 0;
+static double gHidLastTakeoverRefresh = 0;
 static uint8_t gActiveBtnMask = 0;
 
 // Saved original indicator lights (mode + LED[3] knob halo fields)
@@ -124,8 +125,6 @@ static void au05SendSync(const uint8_t *payload, size_t len) {
 static BOOL au05ScanLegacyStudioProfile(void) {
     NSString *profilesDir = [NSHomeDirectory() stringByAppendingPathComponent:@"Library/Application Support/Ulanzi/UlanziDeck/ProfilesV2"];
     NSFileManager *fm = NSFileManager.defaultManager;
-    NSString *known = [profilesDir stringByAppendingPathComponent:@"da41f300-1b56-4be4-831b-bf6310526efe.ulanziProfile"];
-    if ([fm fileExistsAtPath:known]) return YES;
     NSArray *items = [fm contentsOfDirectoryAtPath:profilesDir error:nil];
     for (NSString *sub in items) {
         if (![sub hasSuffix:@".ulanziProfile"]) continue;
@@ -196,15 +195,19 @@ static void au05QueryMicLink(void) {
 }
 
 static void au05SendTakeover(BOOL take) {
-    if (!gHidDev) return;
-    uint8_t p[] = {0x01, 0x01, 0x10, 0x00, (uint8_t)(take ? 0x03 : 0x00)};
-    uint8_t h[] = {0x01, 0x0B, 0x89, 0x04, (uint8_t)(take ? 0x01 : 0x00)};
-    au05SendAsync(p, sizeof(p));
-    au05SendAsync(h, sizeof(h));
+    gHidLastTakeoverRefresh = NSProcessInfo.processInfo.systemUptime;
     BOOL changed = (gHidTakenOver != take);
     gHidTakenOver = take;
-    if (changed) au05Log([NSString stringWithFormat:@"AU05 takeover=%d", take]);
-    au05OnStateChanged();
+    if (gHidDev) {
+        uint8_t p[] = {0x01, 0x01, 0x10, 0x00, (uint8_t)(take ? 0x03 : 0x00)};
+        uint8_t h[] = {0x01, 0x0B, 0x89, 0x04, (uint8_t)(take ? 0x01 : 0x00)};
+        au05SendAsync(p, sizeof(p));
+        au05SendAsync(h, sizeof(h));
+    }
+    if (changed) {
+        au05Log([NSString stringWithFormat:@"AU05 takeover=%d", take]);
+        au05OnStateChanged();
+    }
 }
 
 static void au05QueryBattery(void) {
@@ -377,6 +380,21 @@ static void au05OnReport(void *ctx, IOReturn res, void *sender, IOHIDReportType 
         return;
     }
 
+    // Hardware takeover / hooks_mode state echo (81 01 10 10 <val> or 81 0B 89 10 <val>):
+    // If another process or firmware reset drops val to 0 while we own AU05, self-heal immediately!
+    if (msgType == 0x01 && dec[3] == 0x10 &&
+        (((dec[1] & 0x0F) == 0x01 && dec[2] == 0x10) || ((dec[1] & 0x0F) == 0x0B && dec[2] == 0x89))) {
+        gHidMicLinked = YES;
+        if (dec[4] == 0 && gHidAuthed && !gHidNoTakeoverFlag && !au05ShouldYieldToStudio()) {
+            gHidTakenOver = NO;
+            au05Log(@"AU05 takeover/hooks cleared externally -> self-healing takeover & lights");
+            au05SendTakeover(YES);
+            if (gLightsLoaded) au05ApplyKnobLight(gBreathingActive, NO);
+            else au05QueryLights();
+        }
+        return;
+    }
+
     if (msgType == 0x01 && (dec[1] & 0x0F) == 0x0B && dec[2] == 0x88 && dec[3] == 0x11) {
         gHidMicLinked = YES;
         if (!gLightsLoaded) {
@@ -422,10 +440,14 @@ static void au05OnReport(void *ctx, IOReturn res, void *sender, IOHIDReportType 
     if (msgType == 0x0B && dec[1] == 0x10) {
         gHidLastHeartbeatRx = NSProcessInfo.processInfo.systemUptime;
         gHidMicLinked = YES;
+        if (!gHidTakenOver && gHidAuthed && !gHidNoTakeoverFlag && !au05ShouldYieldToStudio()) {
+            au05SendTakeover(YES);
+        }
+        BOOL allowForward = (gHidTakenOver || (gHidAuthed && !gHidNoTakeoverFlag)) && !au05ShouldYieldToStudio();
         uint8_t status = dec[3], phys = dec[4];
         if (phys < 6 && status <= 1) {
             if (phys >= 4) {
-                if (status == 1 && gHidTakenOver && !au05ShouldYieldToStudio()) {
+                if (status == 1 && allowForward) {
                     static const Input kRot[2] = {Right, Left};
                     au05OnInput(kRot[phys - 4]);
                 }
@@ -434,7 +456,7 @@ static void au05OnReport(void *ctx, IOReturn res, void *sender, IOHIDReportType 
                 if (status == 1) {
                     if (!(gActiveBtnMask & bit)) {
                         gActiveBtnMask |= bit;
-                        if (gHidTakenOver && !au05ShouldYieldToStudio()) {
+                        if (allowForward) {
                             static const Input kBtn[4] = {Menu, Confirm, Cross, Push};
                             au05OnInput(kBtn[phys]);
                         }
@@ -479,8 +501,17 @@ static void au05Tick(void) {
             }
             if (t - gHidLastHeartbeat >= 1.0) au05SendHeartbeat();
             if (t - gHidLastLinkPoll >= 5.0) au05QueryMicLink();
-            if (au05ShouldYieldToStudio() && gHidTakenOver) au05SendTakeover(NO);
-            else if (!au05ShouldYieldToStudio() && !gHidTakenOver) au05SendTakeover(YES);
+            if (au05ShouldYieldToStudio() && gHidTakenOver) {
+                au05SendTakeover(NO);
+            } else if (!au05ShouldYieldToStudio()) {
+                if (!gHidTakenOver) {
+                    au05SendTakeover(YES);
+                } else if (gBreathingActive && gHidMicLinked && t - gHidLastTakeoverRefresh >= 15.0) {
+                    // During an active voice call, keep wireless takeover alive across >5-min STANDBY_TIME
+                    // so mute/hangup work on the 1st press even 20+ minutes into a call (while allowing sleep when idle).
+                    au05SendTakeover(YES);
+                }
+            }
         }
     }
     if (t - gHidLastBatteryPoll >= 60.0) au05QueryBattery();

@@ -4,11 +4,13 @@ static NSArray *liveButtons,*liveChecks;
 static BOOL codexInAgentTabOnly=NO;
 
 static NSArray *codexStartLabels(void){
-    return @[@"开始新的语音聊天",@"Start new voice chat",@"开始语音聊天",@"Start voice chat",
-             @"使用语音模式",@"Use voice mode",@"Start voice",@"开始语音"];
+    return @[@"开启语音聊天",@"开启新的语音聊天",@"开始新的语音聊天",@"Start new voice chat",
+             @"开始语音聊天",@"Start voice chat",@"開啟語音聊天",@"開啟新的語音聊天",
+             @"使用语音模式",@"Use voice mode",@"Start voice",@"开始语音",@"开启语音"];
 }
 static NSArray *codexStopLabels(void){
-    return @[@"停止语音聊天",@"Stop voice chat",@"结束语音聊天",@"End voice chat"];
+    return @[@"停止语音聊天",@"Stop voice chat",@"结束语音聊天",@"End voice chat",
+             @"关闭语音聊天",@"關閉語音聊天"];
 }
 static NSArray *agStartLabels(void){
     return @[@"Start Voice mode",@"Start voice mode",

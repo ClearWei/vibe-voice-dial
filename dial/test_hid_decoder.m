@@ -150,6 +150,36 @@ int main(void) { @autoreleasepool {
     gStudioRunningCached = NO;
     gForceTakeover = NO;
 
-    printf("HID_DECODER_TESTS_PASSED (12/12)\n");
+    // 13. Self-healing recovery when takeover/hooks echo reports 0 (81 0B 89 10 00 or 81 01 10 10 00),
+    // while active echo (81 0B 89 10 01 / 81 01 10 10 03) must NOT trigger false self-heal loop!
+    gHidNoTakeoverFlag = NO;
+    gHidAuthed = YES;
+    gHidTakenOver = YES;
+    [gLogs removeAllObjects];
+    uint8_t hooksOkEcho[64] = {0x81, 0x0B, 0x89, 0x10, 0x01};
+    uint8_t takeOkEcho[64]  = {0x81, 0x01, 0x10, 0x10, 0x03};
+    injectReport(hooksOkEcho);
+    injectReport(takeOkEcho);
+    assert(gLogs.count == 0); // Active echo must NEVER trigger false self-heal loop!
+
+    uint8_t hooksCleared[64] = {0x81, 0x0B, 0x89, 0x10, 0x00};
+    injectReport(hooksCleared);
+    assert(gHidTakenOver == YES);
+    BOOL sawSelfHeal = NO;
+    for (NSString *l in gLogs) {
+        if ([l rangeOfString:@"self-healing takeover"].location != NSNotFound) sawSelfHeal = YES;
+    }
+    assert(sawSelfHeal == YES);
+
+    // 14. First waking button press while authed (before takeover flag settles) is never dropped
+    gHidTakenOver = NO;
+    gActiveBtnMask = 0;
+    [gEvents removeAllObjects];
+    injectReport(knobDown);
+    injectReport(knobUp);
+    assert(gHidTakenOver == YES);
+    assert(gEvents.count == 1 && gEvents[0].intValue == Push);
+
+    printf("HID_DECODER_TESTS_PASSED (14/14)\n");
     return 0;
 }}

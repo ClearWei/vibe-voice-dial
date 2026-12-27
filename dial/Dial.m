@@ -722,7 +722,9 @@ static void setLoginItemEnabled(BOOL enable){
                 @"Label":@"local.clear.vibevoice.dial",
                 @"ProgramArguments":@[exe],
                 @"RunAtLoad":@YES,
-                @"KeepAlive":@{@"SuccessfulExit":@NO}
+                @"KeepAlive":@YES,
+                @"ThrottleInterval":@1,
+                @"ProcessType":@"Interactive"
             };
             [plist writeToFile:lp atomically:YES];
         }
@@ -761,18 +763,43 @@ static void au05OnStateChanged(void){
 -(void)menuWillOpen:(NSMenu *)__unused menu{
     updateStatusMenu();
 }
+static dispatch_source_t gSigTermSrc=nil,gSigIntSrc=nil;
+static void installSignalWatchdog(void){
+    signal(SIGTERM,SIG_IGN);
+    signal(SIGINT,SIG_IGN);
+    gSigTermSrc=dispatch_source_create(DISPATCH_SOURCE_TYPE_SIGNAL,SIGTERM,0,dispatch_get_main_queue());
+    dispatch_source_set_event_handler(gSigTermSrc,^{
+        logEvent(@"Signal SIGTERM received -> releasing HID & exiting 1 for KeepAlive respawn");
+        stopBreathWatch();
+        au05StopHID();
+        _exit(1);
+    });
+    dispatch_resume(gSigTermSrc);
+    gSigIntSrc=dispatch_source_create(DISPATCH_SOURCE_TYPE_SIGNAL,SIGINT,0,dispatch_get_main_queue());
+    dispatch_source_set_event_handler(gSigIntSrc,^{
+        logEvent(@"Signal SIGINT received -> releasing HID & exiting 1 for KeepAlive respawn");
+        stopBreathWatch();
+        au05StopHID();
+        _exit(1);
+    });
+    dispatch_resume(gSigIntSrc);
+}
 -(void)applicationDidFinishLaunching:(NSNotification *)note{
     (void)note;
+    [NSProcessInfo.processInfo disableSuddenTermination];
+    [NSProcessInfo.processInfo disableAutomaticTermination:@"AU05 HID hardware driver"];
+    installSignalWatchdog();
+    logEvent([NSString stringWithFormat:@"Dial v12.1 launched pid=%d",getpid()]);
     BOOL noTakeover=[NSProcessInfo.processInfo.arguments containsObject:@"--no-hid-takeover"];
     BOOL forceWizard=[NSProcessInfo.processInfo.arguments containsObject:@"--wizard"];
     initGlobalHotKeyFromDefaults();
     au05StartHID(noTakeover);
     gStatusItem=[NSStatusBar.systemStatusBar statusItemWithLength:NSVariableStatusItemLength];
     gStatusItem.button.title=@"✦";
-    gStatusItem.button.toolTip=@"VibeVoice Dial v12.0";
+    gStatusItem.button.toolTip=@"VibeVoice Dial v12.1";
     NSMenu *m=[NSMenu new];
     m.delegate=self;
-    NSMenuItem *hdr=[[NSMenuItem alloc] initWithTitle:@"VibeVoice Dial v12.0（全兼容通用版）" action:nil keyEquivalent:@""];
+    NSMenuItem *hdr=[[NSMenuItem alloc] initWithTitle:@"VibeVoice Dial v12.1（全兼容自愈版）" action:nil keyEquivalent:@""];
     hdr.enabled=NO;[m addItem:hdr];
     gStatusLine=[[NSMenuItem alloc] initWithTitle:@"AU05: 探测中…" action:nil keyEquivalent:@""];
     gStatusLine.enabled=NO;[m addItem:gStatusLine];
@@ -780,6 +807,7 @@ static void au05OnStateChanged(void){
     gAxLine.enabled=NO;[m addItem:gAxLine];
     gQuitStudioItem=[m addItemWithTitle:@"一键退出 Ulanzi Studio 并接管 AU05" action:@selector(quitStudioNow:) keyEquivalent:@""];
     gQuitStudioItem.target=self;
+    [m addItemWithTitle:@"立即重新接管 AU05（重置按键与灯光）" action:@selector(reTakeoverNow:) keyEquivalent:@""].target=self;
     [m addItem:NSMenuItem.separatorItem];
     [m addItemWithTitle:@"打开圆盘 (⌃⌥Space)" action:@selector(openDial:) keyEquivalent:@""].target=self;
     [m addItemWithTitle:@"环境与权限自检向导…" action:@selector(openWizard:) keyEquivalent:@""].target=self;
@@ -792,7 +820,8 @@ static void au05OnStateChanged(void){
     gLoginItem=[m addItemWithTitle:@"登录时自动启动" action:@selector(toggleLogin:) keyEquivalent:@""];
     gLoginItem.target=self;
     [m addItem:NSMenuItem.separatorItem];
-    [m addItemWithTitle:@"退出 VibeVoice Dial" action:@selector(quitApp:) keyEquivalent:@"q"].target=self;
+    // IMPORTANT: Never bind Cmd+Q ("q") here — an accidental Cmd+Q while status/wizard is focused must never kill the AU05 driver!
+    [m addItemWithTitle:@"退出 VibeVoice Dial" action:@selector(quitApp:) keyEquivalent:@""].target=self;
     gStatusItem.menu=m;
     updateStatusMenu();
     // Pre-compile Metal fluid pipeline off the main thread so the 1st dial pop has 0ms shader lag.
@@ -810,12 +839,24 @@ static void au05OnStateChanged(void){
 }
 -(void)applicationWillTerminate:(NSNotification *)note{
     (void)note;
+    logEvent(@"applicationWillTerminate -> releasing HID");
     stopBreathWatch();
     if(gHotKeyRef){UnregisterEventHotKey(gHotKeyRef);gHotKeyRef=NULL;}
     au05StopHID();
 }
 -(void)openDial:(id)sender{(void)sender;state.visible=YES;display(nil);}
 -(void)openWizard:(id)sender{(void)sender;showSetupWizard();}
+-(void)reTakeoverNow:(id)sender{
+    (void)sender;
+    logEvent(@"Manual re-takeover requested from status menu");
+    if(gHidDev){
+        gHidAuthed=NO;gHidTakenOver=NO;gActiveBtnMask=0;
+        au05SendAuth();
+        display(@"正在重新握手并接管 AU05 按键与灯光…");
+    }else{
+        display(@"未检测到 AU05 USB 接收器，请检查连接");
+    }
+}
 -(void)quitStudioNow:(id)sender{
     (void)sender;
     au05QuitUlanziStudio();
@@ -837,7 +878,15 @@ static void au05OnStateChanged(void){
     setLoginItemEnabled(!loginItemEnabled());
     updateStatusMenu();
 }
--(void)quitApp:(id)sender{(void)sender;[NSApp terminate:nil];}
+-(void)quitApp:(id)sender{
+    (void)sender;
+    logEvent(@"User explicitly clicked Quit VibeVoice Dial in menu");
+    NSTask *t=[NSTask new];
+    t.executableURL=[NSURL fileURLWithPath:@"/bin/launchctl"];
+    t.arguments=@[@"bootout",[NSString stringWithFormat:@"gui/%d/local.clear.vibevoice.dial",(int)getuid()]];
+    [t launchAndReturnError:nil];
+    [NSApp terminate:nil];
+}
 -(void)application:(NSApplication *)app openFiles:(NSArray *)files{
     for(NSString *file in files){
         if(![file.stringByDeletingLastPathComponent isEqual:base()]||![file.pathExtension isEqual:@"vvdialau05"])continue;
@@ -958,7 +1007,7 @@ int main(int argc,char **argv){@autoreleasepool{
         CFRunLoopRunInMode(kCFRunLoopDefaultMode,1.6,false);
         int installedCount=0;
         for(NSString *k in appKeys)if(resolveAppURL(k))installedCount++;
-        printf("version=12.0 metal=%d trusted=%d hidConnected=%d micLinked=%d studioRunning=%d studioBlocking=%d battery=%d lightsLoaded=%d installedApps=%d/6\n",
+        printf("version=12.1 metal=%d trusted=%d hidConnected=%d micLinked=%d studioRunning=%d studioBlocking=%d battery=%d lightsLoaded=%d installedApps=%d/6\n",
                mtlOk,axOk,au05IsConnected(),au05IsMicLinked(),au05UlanziStudioRunning(),au05StudioBlockingWithoutProfile(),
                au05BatteryPct,gLightsLoaded,installedCount);
         BOOL pass=mtlOk&&axOk&&(!au05IsConnected()||!au05IsMicLinked()||(au05BatteryPct>=0&&gLightsLoaded));

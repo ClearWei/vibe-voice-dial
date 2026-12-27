@@ -217,7 +217,15 @@ int main(void) { @autoreleasepool {
     wAgCnCall[@"AXChildren"] = @[bAgCnEnd, cAgCnMic];
     gFakeProcs[@"Antigravity"] = @[@{@"AXWindows": @[wAgCnCall]}];
     assert(probe() == Antigravity && liveStop == bAgCnEnd && liveMic == cAgCnMic && micState(liveMic) == 0);
+    [gFakeProcs removeAllObjects];
 
-    printf("CROSS_MAC_6APP_TESTS_PASSED (13/13)\n");
+    // 14. Chinese ChatGPT UI ("开启语音聊天" / "关闭语音聊天")
+    FakeNode *wGptCn = winWith(@"ChatGPT", YES, @[]);
+    FakeNode *bGptCnStart = btn(wGptCn, @"开启语音聊天", @"开启语音聊天", nil);
+    wGptCn[@"AXChildren"] = @[bGptCnStart];
+    gFakeProcs[@"ChatGPT"] = @[@{@"AXWindows": @[wGptCn]}];
+    assert(probe() == Idle && startControl == bGptCnStart && codexInAgentTabOnly == NO);
+
+    printf("CROSS_MAC_6APP_TESTS_PASSED (14/14)\n");
     return 0;
 }}

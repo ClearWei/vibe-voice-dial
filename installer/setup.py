@@ -20,9 +20,6 @@ def has_legacy_ulanzi_profile() -> bool:
     profiles_dir = Path.home() / "Library/Application Support/Ulanzi/UlanziDeck/ProfilesV2"
     if not profiles_dir.exists():
         return False
-    known = profiles_dir / "da41f300-1b56-4be4-831b-bf6310526efe.ulanziProfile"
-    if known.exists():
-        return True
     for mf in profiles_dir.glob("*.ulanziProfile/Profiles/*/manifest.json"):
         try:
             if "vvdialau05" in mf.read_text(errors="ignore"):
@@ -67,9 +64,10 @@ def install():
         shutil.move(str(APP_DST), str(bk))
         print(f"已备份旧版到: {bk}")
 
-    # 4. Install Universal single app straight into /Applications/
+    # 4. Install Universal single app straight into /Applications/ and strip all macOS Gatekeeper quarantine flags
+    subprocess.run(["xattr", "-cr", str(HERE)], check=False)
     shutil.copytree(APP_SRC, APP_DST, symlinks=True)
-    subprocess.run(["xattr", "-dr", "com.apple.quarantine", str(APP_DST)], check=False)
+    subprocess.run(["xattr", "-cr", str(APP_DST)], check=False)
     print(f"已安装通用单应用: {APP_DST}")
 
     if OLD_APP.exists():
@@ -92,10 +90,11 @@ def install():
     <key>RunAtLoad</key>
     <true/>
     <key>KeepAlive</key>
-    <dict>
-        <key>SuccessfulExit</key>
-        <false/>
-    </dict>
+    <true/>
+    <key>ThrottleInterval</key>
+    <integer>1</integer>
+    <key>ProcessType</key>
+    <string>Interactive</string>
 </dict>
 </plist>
 """, encoding="utf-8")
