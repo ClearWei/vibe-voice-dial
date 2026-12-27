@@ -75,13 +75,43 @@ def install():
     if OLD_APP.exists():
         print(f"提示：检测到旧版目录 {OLD_APP}，已自动停止旧进程（确认新版正常后可删除该旧目录）。")
 
-    # 5. Auto-detect & repair stale macOS Accessibility TCC entry (fixes "switch looks ON after upgrade, actually invalid")
+    # 5. Enable LaunchAgent auto-start on login/reboot by default so reboots never lose the dial!
+    la_dir = Path.home() / "Library/LaunchAgents"
+    la_dir.mkdir(parents=True, exist_ok=True)
+    la_plist = la_dir / "local.clear.vibevoice.dial.plist"
+    la_plist.write_text(f"""<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>local.clear.vibevoice.dial</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>{APP_BIN}</string>
+    </array>
+    <key>RunAtLoad</key>
+    <true/>
+    <key>KeepAlive</key>
+    <dict>
+        <key>SuccessfulExit</key>
+        <false/>
+    </dict>
+</dict>
+</plist>
+""", encoding="utf-8")
+
+    # 6. Auto-detect & repair stale macOS Accessibility TCC entry (fixes "switch looks ON after upgrade, actually invalid")
     if not is_trusted():
         print("正在自动清理可能失效的旧版辅助功能签名记录（tccutil reset），避免开关假开启…")
         subprocess.run(["/usr/bin/tccutil", "reset", "Accessibility", BUNDLE_ID], check=False)
 
-    # 6. Launch VibeVoice Dial — if Accessibility isn't granted yet, the built-in Setup Wizard opens automatically!
-    subprocess.run(["open", str(APP_DST)], check=False)
+    # 7. Launch VibeVoice Dial via launchd (or open fallback) — Setup Wizard opens automatically if needed!
+    uid = str(subprocess.check_output(["id", "-u"], text=True).strip())
+    subprocess.run(["launchctl", "bootout", f"gui/{uid}/local.clear.vibevoice.dial"],
+                   capture_output=True, check=False)
+    if subprocess.run(["launchctl", "bootstrap", f"gui/{uid}", str(la_plist)],
+                      capture_output=True, check=False).returncode != 0:
+        subprocess.run(["open", str(APP_DST)], check=False)
 
     print("\n✅ 安装完成！")
     print("- 若首次在新电脑使用，屏幕会自动弹出「VibeVoice Dial 环境与权限向导」：")

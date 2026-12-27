@@ -569,11 +569,11 @@ static void au05StartHID(BOOL noTakeover) {
     }];
 
     gHidMgr = IOHIDManagerCreate(kCFAllocatorDefault, kIOHIDOptionsTypeNone);
-    NSDictionary *match = @{
-        @kIOHIDVendorIDKey: @0xFFF1,
-        @kIOHIDProductIDKey: @0x00DD
-    };
-    IOHIDManagerSetDeviceMatching(gHidMgr, (__bridge CFDictionaryRef)match);
+    NSArray *matches = @[
+        @{@kIOHIDVendorIDKey: @0xFFF1, @kIOHIDProductIDKey: @0x00DD, @kIOHIDDeviceUsagePageKey: @0xFFFC},
+        @{@kIOHIDVendorIDKey: @0xFFF1, @kIOHIDProductIDKey: @0x00DD, @kIOHIDPrimaryUsagePageKey: @0xFFFC}
+    ];
+    IOHIDManagerSetDeviceMatchingMultiple(gHidMgr, (__bridge CFArrayRef)matches);
     IOHIDManagerRegisterDeviceMatchingCallback(gHidMgr, au05OnMatch, NULL);
     IOHIDManagerRegisterDeviceRemovalCallback(gHidMgr, au05OnRemove, NULL);
     IOHIDManagerScheduleWithRunLoop(gHidMgr, CFRunLoopGetMain(), kCFRunLoopCommonModes);
