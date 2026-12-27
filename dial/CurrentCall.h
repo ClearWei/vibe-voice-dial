@@ -36,7 +36,7 @@ static BOOL currentUsable(Call c,Action action,id button){
         case Grok:return exactCommand(button,@[@"挂断",@"Hang up"]);
         case Jarvis:return exactCommand(button,@[@"End call",@"Cancel call"]);
         case Codex:return exactCommand(button,codexStopLabels());
-        case Antigravity:return exactCommand(button,@[@"End Voice mode"]);
+        case Antigravity:return exactCommand(button,agStopLabels());
         default:return NO;
     }
 }
@@ -77,7 +77,8 @@ static BOOL fastVerifyCachedCall(void){
         collectTwo(liveWindow,@"AXButton",@"AXCheckBox",b,chk,0);
         NSArray *controls=[b arrayByAddingObjectsFromArray:chk];
         NSArray *labels=[muteLabels(NO,cachedCall) arrayByAddingObjectsFromArray:muteLabels(YES,cachedCall)];
-        liveMic=unique(controls,[labels arrayByAddingObject:@"麦克风静音"]);
+        NSArray *allMicLabels=[labels arrayByAddingObject:@"麦克风静音"];
+        liveMic=(cachedCall==Antigravity)?firstEnabledMatch(controls,allMicLabels):unique(controls,allMicLabels);
         if([liveMic isEqual:liveStop]||micState(liveMic)<0)liveMic=nil;
         cachedMic=liveMic;
     }

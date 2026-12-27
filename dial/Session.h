@@ -87,10 +87,10 @@ static BOOL intact(void){
             named(boundWindow,@"Skydive Launcher")&&(named(boundStop,@"Stop Voice")||named(boundStop,@"Stop Skydive and Hide Composer")||named(boundStop,@"Stop Skydive"));
     }
     else ok=ok&&[ax(boundStop,@"AXWindow") isEqual:boundWindow]&&
-        (target==Codex?(named(boundStop,@"停止语音聊天")||named(boundStop,@"Stop voice chat")):
+        (target==Codex?(firstEnabledMatch(@[boundStop],codexStopLabels())!=nil):
          target==Jarvis?(named(boundStop,@"End call")||named(boundStop,@"Cancel call")):
          target==Grok?(named(boundStop,@"挂断")||named(boundStop,@"Hang up")):
-         target==Antigravity?named(boundStop,@"End Voice mode"):named(boundStop,@"结束通话"));
+         target==Antigravity?(firstEnabledMatch(@[boundStop],agStopLabels())!=nil):named(boundStop,@"结束通话"));
     return ok&&!readFailed;
 }
 static BOOL revalidate(void){

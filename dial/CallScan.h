@@ -10,9 +10,19 @@ static NSArray *codexStartLabels(void){
 static NSArray *codexStopLabels(void){
     return @[@"停止语音聊天",@"Stop voice chat",@"结束语音聊天",@"End voice chat"];
 }
+static NSArray *agStartLabels(void){
+    return @[@"Start Voice mode",@"Start voice mode",
+             @"启动语音模式",@"开启语音模式",@"开始语音模式",@"进入语音模式",
+             @"啟動語音模式",@"開啟語音模式",@"開始語音模式"];
+}
+static NSArray *agStopLabels(void){
+    return @[@"End Voice mode",@"End voice mode",
+             @"结束语音模式",@"退出语音模式",@"关闭语音模式",@"停止语音模式",
+             @"結束語音模式",@"退出語音模式"];
+}
 static NSArray *muteLabels(BOOL muted,Call c){
-    NSArray *labels=muted?@[@"取消麦克风静音",@"取消静音麦克风",@"将麦克风取消静音",@"打开麦克风",@"开启麦克风",@"Unmute microphone",@"Unmute mic"]:
-        @[@"将麦克风静音",@"静音麦克风",@"关闭麦克风",@"Mute microphone",@"Mute mic"];
+    NSArray *labels=muted?@[@"取消麦克风静音",@"取消静音麦克风",@"将麦克风取消静音",@"解除麦克风静音",@"打开麦克风",@"开启麦克风",@"取消麥克風靜音",@"Unmute microphone",@"Unmute mic"]:
+        @[@"将麦克风静音",@"静音麦克风",@"关闭麦克风",@"將麥克風靜音",@"Mute microphone",@"Mute mic"];
     if(c==Jarvis||c==Skydive)return [labels arrayByAddingObject:muted?@"Unmute":@"Mute"];
     // Muse and Grok expose short labels during an active voice call.
     return (c==Muse||c==Grok)?[labels arrayByAddingObjectsFromArray:muted?@[@"取消静音",@"Unmute",@"解除静音"]:@[@"静音",@"Mute"]]:labels;
@@ -49,6 +59,15 @@ static id unique(NSArray *elements,NSArray *labels){
         match=e;break;
     }
     return match;
+}
+static id firstEnabledMatch(NSArray *elements,NSArray *labels){
+    id u=unique(elements,labels);
+    if(u&&[ax(u,@"AXEnabled") isEqual:@YES])return u;
+    for(id e in elements){
+        if(![ax(e,@"AXEnabled") isEqual:@YES])continue;
+        for(NSString *label in labels)if(named(e,label))return e;
+    }
+    return u;
 }
 #import "MuseLabels.h"
 static BOOL checkingMuseOffer,antigravityDenied;
@@ -137,21 +156,22 @@ static Call scanCalls(void){
                     }
                 }
                 if(agApp){
-                    id cand=unique(b,@[@"Start Voice mode",@"开始语音模式"]);
+                    id cand=firstEnabledMatch(b,agStartLabels());
                     if(cand&&(!agStartControl||isPreferredWindow(w))){
                         agStartControl=cand;agStartWindow=w;
                     }
                 }
-                NSArray *labels=@[@"停止语音聊天",@"Stop voice chat",@"结束语音聊天",@"End voice chat",
-                                  @"结束通话",@"取消语音通话",@"挂断",@"Hang up",@"End call",@"Cancel call",@"结束语音通话",@"End Voice mode"];
-                id end=unique(b,labels);
+                NSArray *baseEndLabels=@[@"停止语音聊天",@"Stop voice chat",@"结束语音聊天",@"End voice chat",
+                                         @"结束通话",@"取消语音通话",@"挂断",@"Hang up",@"End call",@"Cancel call",@"结束语音通话"];
+                NSArray *labels=[baseEndLabels arrayByAddingObjectsFromArray:agStopLabels()];
+                id end=agApp?firstEnabledMatch(b,agStopLabels()):unique(b,labels);
                 if(!end)continue;
                 if(sky&&result==Skydive&&[w isEqual:liveWindow])continue;
                 Call matchedCall=Idle;
                 if(codex&&unique(@[end],codexStopLabels()))matchedCall=Codex;
                 else if([name isEqual:@"Grok"]&&(named(end,@"挂断")||named(end,@"Hang up")))matchedCall=Grok;
                 else if([name isEqual:@"Jarvis"]&&(has(b,@"Open Jarvis in Codex")||has(b,@"Open Jarvis in ChatGPT"))&&(named(end,@"End call")||named(end,@"Cancel call")))matchedCall=Jarvis;
-                else if(agApp&&named(end,@"End Voice mode"))matchedCall=Antigravity;
+                else if(agApp&&firstEnabledMatch(@[end],agStopLabels()))matchedCall=Antigravity;
                 if(matchedCall>=Codex){
                     if(result!=Idle&&result!=matchedCall)return Unknown;
                     result=matchedCall;
@@ -173,7 +193,8 @@ static Call scanCalls(void){
         NSArray *controls=(liveButtons&&liveChecks)?[liveButtons arrayByAddingObjectsFromArray:liveChecks]:
             [buttons(liveWindow) arrayByAddingObjectsFromArray:items(liveWindow,@"AXCheckBox")];
         NSArray *labels=[muteLabels(NO,result) arrayByAddingObjectsFromArray:muteLabels(YES,result)];
-        liveMic=unique(controls,[labels arrayByAddingObject:@"麦克风静音"]);
+        NSArray *allMicLabels=[labels arrayByAddingObject:@"麦克风静音"];
+        liveMic=(result==Antigravity)?firstEnabledMatch(controls,allMicLabels):unique(controls,allMicLabels);
         if([liveMic isEqual:liveStop]||micState(liveMic)<0)liveMic=nil;
     }
     if(result!=Idle){startControl=startWindow=nil;agStartControl=agStartWindow=nil;}

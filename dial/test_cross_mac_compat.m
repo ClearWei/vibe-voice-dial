@@ -202,7 +202,22 @@ int main(void) { @autoreleasepool {
     // 12. Genuine two-app active call conflict (Antigravity + Grok both in call) -> returns Unknown
     gFakeProcs[@"Grok"] = @[@{@"AXWindows": @[wGrok]}];
     assert(probe() == Unknown);
+    [gFakeProcs removeAllObjects];
 
-    printf("CROSS_MAC_6APP_TESTS_PASSED (12/12)\n");
+    // 13. Chinese Antigravity UI ("启动语音模式" / "结束语音模式" / "将麦克风静音")
+    FakeNode *wAgCnIdle = winWith(@"ESP32 语音控制小车", YES, @[]);
+    FakeNode *bAgCnStart = btn(wAgCnIdle, nil, @"启动语音模式", nil);
+    wAgCnIdle[@"AXChildren"] = @[bAgCnStart];
+    gFakeProcs[@"Antigravity"] = @[@{@"AXWindows": @[wAgCnIdle]}];
+    assert(probe() == Idle && agStartControl == bAgCnStart);
+
+    FakeNode *wAgCnCall = winWith(@"ESP32 语音控制小车", YES, @[]);
+    FakeNode *bAgCnEnd = btn(wAgCnCall, nil, @"结束语音模式", nil);
+    FakeNode *cAgCnMic = chk(wAgCnCall, @"将麦克风静音", 0);
+    wAgCnCall[@"AXChildren"] = @[bAgCnEnd, cAgCnMic];
+    gFakeProcs[@"Antigravity"] = @[@{@"AXWindows": @[wAgCnCall]}];
+    assert(probe() == Antigravity && liveStop == bAgCnEnd && liveMic == cAgCnMic && micState(liveMic) == 0);
+
+    printf("CROSS_MAC_6APP_TESTS_PASSED (13/13)\n");
     return 0;
 }}
