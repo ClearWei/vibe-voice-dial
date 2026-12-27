@@ -126,6 +126,30 @@ int main(void) { @autoreleasepool {
     injectReport(hb);
     assert(gHidLastHeartbeatRx > 0);
 
-    printf("HID_DECODER_TESTS_PASSED (10/10)\n");
+    // 11. Dongle wireless mic active reply (06 03 0A) tracks gHidMicLinked transitions
+    gHidMicLinked = NO;
+    uint8_t micOn[64] = {0x06, 0x03, 0x0A, 0x11, 0x01};
+    injectReport(micOn);
+    assert(gHidMicLinked == YES);
+    uint8_t micOff[64] = {0x06, 0x03, 0x0A, 0x11, 0x00};
+    injectReport(micOff);
+    assert(gHidMicLinked == NO);
+
+    // 12. Ulanzi Studio blocking detection (with vs without legacy .vvdialau05 profile & force takeover)
+    gStudioRunningCached = YES;
+    gStudioHasDialProfile = NO;
+    gForceTakeover = NO;
+    assert(au05StudioBlockingWithoutProfile() == YES);
+    assert(au05ShouldYieldToStudio() == YES);
+    gStudioHasDialProfile = YES;
+    assert(au05StudioBlockingWithoutProfile() == NO);
+    gStudioHasDialProfile = NO;
+    gForceTakeover = YES;
+    assert(au05StudioBlockingWithoutProfile() == NO);
+    assert(au05ShouldYieldToStudio() == NO);
+    gStudioRunningCached = NO;
+    gForceTakeover = NO;
+
+    printf("HID_DECODER_TESTS_PASSED (12/12)\n");
     return 0;
 }}

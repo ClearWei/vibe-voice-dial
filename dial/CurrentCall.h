@@ -35,7 +35,7 @@ static BOOL currentUsable(Call c,Action action,id button){
             museEndLabel(button);
         case Grok:return exactCommand(button,@[@"挂断",@"Hang up"]);
         case Jarvis:return exactCommand(button,@[@"End call",@"Cancel call"]);
-        case Codex:return exactCommand(button,@[@"停止语音聊天",@"Stop voice chat"]);
+        case Codex:return exactCommand(button,codexStopLabels());
         case Antigravity:return exactCommand(button,@[@"End Voice mode"]);
         default:return NO;
     }
@@ -113,21 +113,21 @@ static void currentInput(Call c,Input key,double beganRead){
     BOOL directElectron=(c==Antigravity||c==Grok);
     BOOL sent=NO;
     if(c==Grok&&action==HangUp){
-        // Grok Bot Electron "挂断" button responds instantly to focus+Return (same as mute & Antigravity hangup).
-        // Avoid relying solely on collapsed menu-bar item AXPress or Grok-stop.app which fails with focus-mismatch.
         sent=focusAndReturnElectron(liveStop);
         if(!sent)sent=focusAndSpaceElectron(liveStop);
         if(!sent&&grokMenu)sent=AXUIElementPerformAction((__bridge AXUIElementRef)grokMenu,kAXPressAction)==kAXErrorSuccess;
         if(!sent)sent=launch(@"Grok-stop.app");
         logEvent([NSString stringWithFormat:@"current grokHangupDirect sent=%d stopDesc=[%@]",sent,ax(liveStop,@"AXDescription")?:@""]);
     }else if(directElectron){
-        // Electron buttons in Antigravity and Grok ignore AXPress; go straight to focus + Return.
         sent=focusAndReturnElectron(button);
         if(!sent)sent=focusAndSpaceElectron(button);
         logEvent([NSString stringWithFormat:@"current fastElectron c=%d act=%d sent=%d micDesc=[%@]",
                   c,action,sent,ax(button,@"AXDescription")?:@""]);
     }else{
         sent=AXUIElementPerformAction((__bridge AXUIElementRef)button,kAXPressAction)==kAXErrorSuccess;
+        if(!sent&&c==Codex){
+            sent=focusAndReturnElectron(button)||focusAndSpaceElectron(button);
+        }
         if(!sent&&action==HangUp&&c==Skydive)sent=launch(@"Skydive-stop.app");
         if(!sent&&action==HangUp&&c==Muse)sent=launch(@"Muse-stop.app");
         logEvent([NSString stringWithFormat:@"current c=%d act=%d axPress=%d micDesc=[%@]",

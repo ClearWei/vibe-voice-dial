@@ -308,7 +308,9 @@ static void drawDialForeground(NSRect bounds,BOOL drawOffscreenCloud){
     NSString *selName=names[state.selected];
     CGFloat titleSize=selName.length>=10?23.0:27.5;
     label(selName,cy+3,cx,titleSize,[white colorWithAlphaComponent:.99],NSFontWeightBold);
-    label(@"旋转切换 · 按下呼叫",cy-23,cx,10.8,[white colorWithAlphaComponent:.68],NSFontWeightRegular);
+    NSString *subHint=AXIsProcessTrusted()?@"旋转切换 · 按下呼叫":@"首次呼叫需授权 · 按下打开授权向导";
+    NSColor *subColor=AXIsProcessTrusted()?[white colorWithAlphaComponent:.68]:[NSColor colorWithSRGBRed:1.0 green:.78 blue:.32 alpha:.95];
+    label(subHint,cy-23,cx,10.8,subColor,NSFontWeightMedium);
     label(message?:@"×  取消",cy-47,cx,11.2,[[accent blendedColorWithFraction:.50 ofColor:white] colorWithAlphaComponent:.86],NSFontWeightMedium);
     if(au05BatteryPct>=0){
         NSString *bat=au05Charging?[NSString stringWithFormat:@"AU05 · 充电 %d%%",au05BatteryPct]:[NSString stringWithFormat:@"AU05 · %d%%",au05BatteryPct];

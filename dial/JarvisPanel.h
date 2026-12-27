@@ -17,13 +17,22 @@ static id jarvisChatCallButton(id window){
     if(!btn||![ax(btn,@"AXWindow") isEqual:window]||![ax(btn,@"AXEnabled") isEqual:@YES])return nil;
     return btn;
 }
+static BOOL isJarvisDotText(id val){
+    if(![val isKindOfClass:NSString.class])return NO;
+    NSString *s=(NSString *)val;
+    return [s isEqualToString:@"Dot"]||[s hasPrefix:@"Dot,"]||[s hasPrefix:@"Dot，"]||[s hasPrefix:@"Dot "];
+}
 static id jarvisDot(id spot){
     NSArray *entries=items(ax(spot,@"AXExtrasMenuBar"),@"AXMenuBarItem");
-    id dot=unique(entries,@[@"Dot"]);
-    id title=ax(dot,@"AXTitle");
-    return [ax(dot,@"AXDescription") isEqual:@"Dot"]&&
-        (!title||[title isEqual:@""]||[title isEqual:@"Dot"])&&
-        [ax(dot,@"AXEnabled") isEqual:@YES]?dot:nil;
+    id match=nil;
+    for(id e in entries){
+        id desc=ax(e,@"AXDescription"),title=ax(e,@"AXTitle");
+        if((isJarvisDotText(desc)||isJarvisDotText(title))&&[ax(e,@"AXEnabled") isEqual:@YES]){
+            if(match)return nil;
+            match=e;
+        }
+    }
+    return match;
 }
 static NSArray *jarvisControls(id window){
     NSArray *b=buttons(window);

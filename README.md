@@ -6,22 +6,25 @@
 
 ## 宣传演示
 
-- **高清宣传视频（19 秒，无声 MP4）**：[demo.mp4](https://github.com/ClearWei/vibe-voice-dial/releases/download/v11.4/demo.mp4)（仓库内 `docs/demo.mp4`）
+- **高清宣传视频（19 秒，无声 MP4）**：[demo.mp4](https://github.com/ClearWei/vibe-voice-dial/releases/download/v12.0/demo.mp4)（仓库内 `docs/demo.mp4`）
 - **高清动态预览（960px / 15fps / 256 色）**：
 
 ![VibeVoice Dial Demo](docs/demo-hq.gif)
 
-## v11.4 重大升级：真正「一个 App 搞定一切」+ 健壮性加固与自检
+## v12.0 重大升级：跨机零折腾全兼容通用版（Apple Silicon + Intel）
 
-- **单一应用（`/Applications/VibeVoice Dial.app`）**：彻底合并移除旧版 `GrokVoice.app`、`VibeVoice.app` 以及 8 个 AppleScript 启动器，直接装进 `/Applications/`，系统「辅助功能」一眼可见；内置**单实例防重保护**，杜绝双进程抢 HID。
-- **纯 GPU 零回读 60fps 流体圆盘（`dial/Panel.h`）**：基于 `CAMetalLayer` 渲染 3D 流体云，关闭后空闲 CPU `0.0%`；修复挂断提示条（Toast）未消失时立刻按旋钮导致圆盘未展开的瞬态切换缺陷。
-- **直连 AU05 HID，摆脱 `Ulanzi Studio`（`dial/AU05HID.h`）**：
-  - 直连 `0xFFF1:0x00DD`（`0xFFFC` 通道，Report ID `0x55`，TEA 加密），退出 `Ulanzi Studio` 后 1~2 秒自动握手接管全部 6 个硬件输入，退出应用时自动 `hand_back` 交还控制权。
-  - **25ms 串行写入节流 + 6 秒心跳看门狗 + 唤醒重同步 + 按键上升沿去重**，解决 2.4GHz 接收器丢包与重复触发问题。
-  - 若你仍同时开着 `Ulanzi Studio`，会自动切到**兼容模式**（不抢按键，仍提供电量显示）。
-- **通话中旋钮光环常亮/呼吸灯修复**：将 `LED[3]` 的 `work_time` 设为 `255`（持续常亮，不再 10 秒自动熄灭；仅硬件 5 分钟无操作进入省电待机后按任意键唤醒），通话自动切呼吸、挂断恢复常亮。
-- **内置 `--selftest` 自检与自动化测试**：支持 `Dial --selftest` 及 `dial/qa_check.sh` 离线状态机、TEA 加解密、按键去重一键校验。
-- **实时电量与菜单栏控制中心（`✦`）**：查看 AU05 连接模式与电量、打开圆盘、开关通话呼吸灯、跳转辅助功能授权、一键切换开机自启（支持崩溃自恢复）。
+- **Universal 2 双架构通用应用（`/Applications/VibeVoice Dial.app`）**：同时原生支持 **Apple Silicon (`arm64`) 与 Intel (`x86_64`)** 全系 MacBook Pro / Mac mini / Mac Studio，彻底告别跨机架构不兼容。
+- **零折腾辅助功能与内置「环境与权限自检向导」（`dial/SetupWizard.h`）**：
+  - **圆盘呼出与音量调节彻底免权限**：即使尚未勾选辅助功能，按 AU05 旋钮或快捷键 **`⌃⌥Space`** 也能立即弹出 580×580 3D 流体圆盘并旋转切换。
+  - **自动清理覆盖升级后的失效签名（`tccutil reset`）**：解决 macOS 自签名升级后「辅助功能开关看着是蓝色、实际已失效」的老大难问题；安装脚本自动重置失效记录，向导内也提供**「修复开关失效（一键重置旧签名）」**按钮，勾选后实时变绿生效、无需重启应用。
+- **自动排解 `Ulanzi Studio` 后台抢占（跨机“按完没反应”头号元凶）**：
+  - 在没有旧版圆盘配置的新电脑上，安装程序会自动退出后台独占 AU05 的 `Ulanzi Studio`；运行中若检测到抢占，菜单栏 `✦` 与向导均提供**「一键退出 Ulanzi Studio 并接管」**。
+  - 兼容全版本 macOS 复合 USB/USB-C Hub 的 `0xFFFC` 通道匹配，并实时追踪无线机身开关机链路（`0x06 0x03 0x0A`），后开 AU05 电源也能秒级重接管。
+- **6 大语音助手跨机全面兼容加固（`dial/AX.h` / `CallScan.h` / `JarvisPanel.h`）**：
+  - **动态多路径 + 多 Bundle ID 发现**：自动兼容 `/Applications`、`~/Applications`、`Codex.app`（`com.openai.codex`）与标准 `ChatGPT.app`（`com.openai.chat`），未安装的应用清晰提示绝不假死。
+  - **多窗口与超深 DOM 容错隔离**：支持 **Antigravity / ChatGPT 同时开多个工作区窗口**（自动定位当前主窗口）、支持 70+ 层深层对话 DOM、跳过悬浮气泡子窗口，单个应用异常绝不拖累全局。
+  - **修复新版 `ChatGPT` 窗口标题与 `ChatGPT Dot (Jarvis)` 未读消息角标（`Dot, N unread messages`）识别**。
+- **支持全局键盘快捷键 `⌃⌥Space`（`Ctrl + Option + Space`）**：不插 AU05 也能在笔记本外出时随时呼出 3D 流体圆盘（零输入监控权限、空闲 CPU `0.0%`）。
 
 ## 一键安装（macOS，无需 Xcode）
 
@@ -33,7 +36,7 @@ curl -fsSL https://raw.githubusercontent.com/ClearWei/vibe-voice-dial/main/insta
 
 ### 方式二：下载 Release 安装包双击安装
 
-1. 前往 [Releases](https://github.com/ClearWei/vibe-voice-dial/releases/latest) 下载 `VibeVoice-Dial-Installer-v11.4-macOS.zip`。
+1. 前往 [Releases](https://github.com/ClearWei/vibe-voice-dial/releases/latest) 下载 `VibeVoice-Dial-Installer-v12.0-macOS.zip`。
 2. 解压后双击 **`一键安装.command`**，会自动把 **`VibeVoice Dial.app`** 装进 `/Applications/` 并高亮打开。
 3. 在「系统设置 → 隐私与安全性 → 辅助功能」勾选 **`VibeVoice Dial.app`**。
 4. 退出 `Ulanzi Studio`（若有运行），按 AU05 旋钮即可直接呼出圆盘！
