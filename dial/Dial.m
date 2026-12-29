@@ -216,12 +216,22 @@ static BOOL triggerCodexButton(id btn,BOOL preferSpace){
     if(!ok&&hasAXPressAction(btn))ok=(AXUIElementPerformAction((__bridge AXUIElementRef)btn,kAXPressAction)==kAXErrorSuccess);
     return ok;
 }
-static BOOL triggerCodexNewChatMenu(id proc){
+static BOOL triggerCodexNewChatMenu(id proc,BOOL allowNewWindow){
     if(!proc)return NO;
-    for(id mi in items(ax(proc,@"AXMenuBar"),@"AXMenuItem")){
-        if(named(mi,@"新聊天")||named(mi,@"New Chat")||named(mi,@"新建窗口")||named(mi,@"New Window")){
+    NSArray *menuItems=items(ax(proc,@"AXMenuBar"),@"AXMenuItem");
+    for(id mi in menuItems){
+        if(named(mi,@"新聊天")||named(mi,@"New Chat")){
             if([ax(mi,@"AXEnabled") isEqual:@YES]){
                 if(AXUIElementPerformAction((__bridge AXUIElementRef)mi,kAXPressAction)==kAXErrorSuccess)return YES;
+            }
+        }
+    }
+    if(allowNewWindow){
+        for(id mi in menuItems){
+            if(named(mi,@"新建窗口")||named(mi,@"New Window")){
+                if([ax(mi,@"AXEnabled") isEqual:@YES]){
+                    if(AXUIElementPerformAction((__bridge AXUIElementRef)mi,kAXPressAction)==kAXErrorSuccess)return YES;
+                }
             }
         }
     }
@@ -274,17 +284,24 @@ static BOOL startCodexNative(void){
             }
             return;
         }
-        // If no voice button is visible (e.g. 0 windows, current Codex thread is actively streaming [停止], or draft text),
-        // open a fresh chat via File -> New Chat (leaves any running Codex task untouched in the sidebar!).
-        if(!openedNewChat&&tries>=2){
+        // Only open a fresh chat if we have NOT yet clicked startControl (never interrupt a connecting voice chat!).
+        if(!clickedOnce&&!openedNewChat&&tries>=2){
             BOOL amb=NO;
             id proc=app(@"ChatGPT",&amb);
             if(proc&&!amb){
                 NSArray *wins=ax(proc,@"AXWindows");
-                if(!wins||!wins.count||tries>=3){
+                if(!wins||!wins.count){
                     openedNewChat=YES;
-                    BOOL mc=triggerCodexNewChatMenu(proc);
-                    logEvent([NSString stringWithFormat:@"Codex fallback NewChat menu=%d wins=%lu",mc,(unsigned long)wins.count]);
+                    BOOL mc=triggerCodexNewChatMenu(proc,YES);
+                    logEvent([NSString stringWithFormat:@"Codex fallback NewWin menu=%d wins=0",mc]);
+                }else if(tries>=3){
+                    openedNewChat=YES;
+                    BOOL mc=triggerCodexNewChatMenu(proc,NO);
+                    if(!mc){
+                        id sidebarBtn=lastEnabledMatch(buttons(wins.firstObject),@[@"在项目外开启新聊天",@"New chat outside project",@"新聊天",@"New chat"]);
+                        if(sidebarBtn)mc=focusAndReturnElectron(sidebarBtn);
+                    }
+                    logEvent([NSString stringWithFormat:@"Codex fallback NewChat ok=%d wins=%lu",mc,(unsigned long)wins.count]);
                 }
             }
         }
@@ -304,44 +321,60 @@ static void logEvent(NSString *line){
     if(!fh){[entry writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:nil];return;}
     [fh seekToEndOfFile];[fh writeData:[entry dataUsingEncoding:NSUTF8StringEncoding]];[fh closeFile];
 }
+static BOOL activateWindowForInput(id button,NSRunningApplication *owner,pid_t pid){
+    if(!owner||owner.terminated)return NO;
+    id win=ax(button,@"AXWindow");
+    if(!owner.active){
+        AXUIElementRef appEl=AXUIElementCreateApplication(pid);
+        if(appEl){
+            AXUIElementSetAttributeValue(appEl,kAXFrontmostAttribute,kCFBooleanTrue);
+            CFRelease(appEl);
+        }
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+        [owner activateWithOptions:NSApplicationActivateIgnoringOtherApps];
+#pragma clang diagnostic pop
+        for(int i=0;i<18&&!owner.active;i++)usleep(6000);
+        if(!owner.active&&owner.bundleURL){
+            [NSWorkspace.sharedWorkspace openURL:owner.bundleURL];
+            for(int i=0;i<30&&!owner.active;i++)usleep(8000);
+        }
+    }
+    if(owner.terminated)return NO;
+    // ALWAYS raise and set AXMain on the exact target window AFTER activating the app!
+    // In Chromium/Aperitif multi-window apps (ChatGPT/Codex), CGEventPostToPid is ignored unless
+    // BOTH the app is active AND the exact voice window is AXMain + raised.
+    if(win){
+        BOOL alreadyMain=[ax(win,@"AXMain") boolValue];
+        AXUIElementSetAttributeValue((__bridge AXUIElementRef)win,kAXMainAttribute,kCFBooleanTrue);
+        AXUIElementPerformAction((__bridge AXUIElementRef)win,kAXRaiseAction);
+        if(!alreadyMain)usleep(45000);
+        else usleep(15000);
+    }
+    return owner.active&&!owner.terminated;
+}
 static BOOL focusAndKeyElectron(id button,CGKeyCode keyCode){
     if(!button||![ax(button,@"AXEnabled") isEqual:@YES])return NO;
     pid_t pid=0;
     if(AXUIElementGetPid((__bridge AXUIElementRef)button,&pid)!=kAXErrorSuccess||pid<=0)return NO;
     NSRunningApplication *owner=[NSRunningApplication runningApplicationWithProcessIdentifier:pid];
     if(!owner||owner.terminated)return NO;
-    // Fast non-intrusive path: many Chromium/Aperitif windows (e.g. ChatGPT/Codex) accept AXFocused + CGEventPostToPid
-    // directly even when backgrounded, avoiding unnecessary focus steals or macOS LSUIElement activation throttling!
+    BOOL activated=activateWindowForInput(button,owner,pid);
+    if(!activated||owner.terminated)return NO;
+    AXError fe=kAXErrorSuccess;
     BOOL focused=[ax(button,@"AXFocused") boolValue];
     if(!focused){
-        if(AXUIElementSetAttributeValue((__bridge AXUIElementRef)button,kAXFocusedAttribute,kCFBooleanTrue)==kAXErrorSuccess){
-            for(int i=0;i<10&&![ax(button,@"AXFocused") boolValue];i++)usleep(5000);
-            focused=[ax(button,@"AXFocused") boolValue];
-        }
+        fe=AXUIElementSetAttributeValue((__bridge AXUIElementRef)button,kAXFocusedAttribute,kCFBooleanTrue);
+        for(int i=0;i<24&&![ax(button,@"AXFocused") boolValue];i++)usleep(5000);
+        focused=[ax(button,@"AXFocused") boolValue];
     }
-    if(!focused){
-        id win=ax(button,@"AXWindow");
-        if(win)AXUIElementPerformAction((__bridge AXUIElementRef)win,kAXRaiseAction);
-        if(!owner.active){
-            AXUIElementRef appEl=AXUIElementCreateApplication(pid);
-            if(appEl){
-                AXUIElementSetAttributeValue(appEl,kAXFrontmostAttribute,kCFBooleanTrue);
-                CFRelease(appEl);
-            }
-            [owner activateWithOptions:0];
-            for(int i=0;i<25&&!owner.active;i++)usleep(6000);
-        }
-        if(owner.terminated)return NO;
-        if(AXUIElementSetAttributeValue((__bridge AXUIElementRef)button,kAXFocusedAttribute,kCFBooleanTrue)==kAXErrorSuccess){
-            for(int i=0;i<20&&![ax(button,@"AXFocused") boolValue];i++)usleep(5000);
-            focused=[ax(button,@"AXFocused") boolValue];
-        }
-    }
-    if(!focused||owner.terminated)return NO;
+    // Note: Chromium/Aperitif updates AXFocused asynchronously; if setErr==kAXErrorSuccess and app is active,
+    // still deliver the key after the short settle delay.
+    if((!focused&&fe!=kAXErrorSuccess)||!owner.active||owner.terminated)return NO;
     CGEventRef down=CGEventCreateKeyboardEvent(NULL,keyCode,true);
     CGEventRef up=CGEventCreateKeyboardEvent(NULL,keyCode,false);
     CGEventPostToPid(pid,down);
-    usleep(10000);
+    usleep(12000);
     CGEventPostToPid(pid,up);
     CFRelease(down);CFRelease(up);
     return YES;
@@ -358,8 +391,7 @@ static BOOL clickElectronButton(id proc,id button){
     if(AXUIElementGetPid((__bridge AXUIElementRef)button,&pid)!=kAXErrorSuccess||pid<=0)return NO;
     NSRunningApplication *owner=[NSRunningApplication runningApplicationWithProcessIdentifier:pid];
     if(!owner||owner.terminated)return NO;
-    [owner activateWithOptions:0];
-    for(int i=0;i<15&&!owner.active;i++)usleep(25000);
+    if(!activateWindowForInput(button,owner,pid))return NO;
     CGPoint pt;CGSize sz;
     id pos=ax(button,@"AXPosition"),sizeVal=ax(button,@"AXSize");
     if(!pos||!sizeVal||!AXValueGetValue((__bridge AXValueRef)pos,kAXValueCGPointType,&pt)||
@@ -370,13 +402,23 @@ static BOOL clickElectronButton(id proc,id button){
     id el=CFBridgingRelease(hit);
     BOOL matched=NO;
     for(int i=0;i<6&&el;i++,el=ax(el,@"AXParent"))if([el isEqual:button]){matched=YES;break;}
-    if(!matched||owner.terminated)return NO;
-    for(int t=kCGEventLeftMouseDown;t<=kCGEventLeftMouseUp;t++){
-        CGEventRef ev=CGEventCreateMouseEvent(NULL,t,pt,kCGMouseButtonLeft);
-        CGEventSetIntegerValueField(ev,kCGMouseEventClickState,1);
-        CGEventPostToPid(pid,ev);CFRelease(ev);
-        usleep(40000);
-    }
+    if(!matched||!owner.active||owner.terminated)return NO;
+    // Verified on ChatGPT/Codex Aperitif Chromium: CGEventPostToPid mouse events are ignored,
+    // whereas CGEventPost(kCGHIDEventTap) with instant cursor restore triggers React onClick reliably!
+    CGEventRef cur=CGEventCreate(NULL);
+    CGPoint saved=CGEventGetLocation(cur);
+    CFRelease(cur);
+    CGEventRef mm=CGEventCreateMouseEvent(NULL,kCGEventMouseMoved,pt,kCGMouseButtonLeft);
+    CGEventRef md=CGEventCreateMouseEvent(NULL,kCGEventLeftMouseDown,pt,kCGMouseButtonLeft);
+    CGEventRef mu=CGEventCreateMouseEvent(NULL,kCGEventLeftMouseUp,pt,kCGMouseButtonLeft);
+    CGEventRef mr=CGEventCreateMouseEvent(NULL,kCGEventMouseMoved,saved,kCGMouseButtonLeft);
+    CGEventSetIntegerValueField(md,kCGMouseEventClickState,1);
+    CGEventSetIntegerValueField(mu,kCGMouseEventClickState,1);
+    CGEventPost(kCGHIDEventTap,mm);usleep(18000);
+    CGEventPost(kCGHIDEventTap,md);usleep(30000);
+    CGEventPost(kCGHIDEventTap,mu);usleep(18000);
+    CGEventPost(kCGHIDEventTap,mr);
+    CFRelease(mm);CFRelease(md);CFRelease(mu);CFRelease(mr);
     return YES;
 }
 static void cacheLiveCall(Call c);
@@ -830,17 +872,17 @@ static void installSignalWatchdog(void){
     [NSProcessInfo.processInfo disableSuddenTermination];
     [NSProcessInfo.processInfo disableAutomaticTermination:@"AU05 HID hardware driver"];
     installSignalWatchdog();
-    logEvent([NSString stringWithFormat:@"Dial v12.2 launched pid=%d",getpid()]);
+    logEvent([NSString stringWithFormat:@"Dial v12.3 launched pid=%d",getpid()]);
     BOOL noTakeover=[NSProcessInfo.processInfo.arguments containsObject:@"--no-hid-takeover"];
     BOOL forceWizard=[NSProcessInfo.processInfo.arguments containsObject:@"--wizard"];
     initGlobalHotKeyFromDefaults();
     au05StartHID(noTakeover);
     gStatusItem=[NSStatusBar.systemStatusBar statusItemWithLength:NSVariableStatusItemLength];
     gStatusItem.button.title=@"✦";
-    gStatusItem.button.toolTip=@"VibeVoice Dial v12.2";
+    gStatusItem.button.toolTip=@"VibeVoice Dial v12.3";
     NSMenu *m=[NSMenu new];
     m.delegate=self;
-    NSMenuItem *hdr=[[NSMenuItem alloc] initWithTitle:@"VibeVoice Dial v12.2（全兼容自愈版）" action:nil keyEquivalent:@""];
+    NSMenuItem *hdr=[[NSMenuItem alloc] initWithTitle:@"VibeVoice Dial v12.3（全兼容自愈版）" action:nil keyEquivalent:@""];
     hdr.enabled=NO;[m addItem:hdr];
     gStatusLine=[[NSMenuItem alloc] initWithTitle:@"AU05: 探测中…" action:nil keyEquivalent:@""];
     gStatusLine.enabled=NO;[m addItem:gStatusLine];
@@ -1048,7 +1090,7 @@ int main(int argc,char **argv){@autoreleasepool{
         CFRunLoopRunInMode(kCFRunLoopDefaultMode,1.6,false);
         int installedCount=0;
         for(NSString *k in appKeys)if(resolveAppURL(k))installedCount++;
-        printf("version=12.2 metal=%d trusted=%d hidConnected=%d micLinked=%d studioRunning=%d studioBlocking=%d battery=%d lightsLoaded=%d installedApps=%d/6\n",
+        printf("version=12.3 metal=%d trusted=%d hidConnected=%d micLinked=%d studioRunning=%d studioBlocking=%d battery=%d lightsLoaded=%d installedApps=%d/6\n",
                mtlOk,axOk,au05IsConnected(),au05IsMicLinked(),au05UlanziStudioRunning(),au05StudioBlockingWithoutProfile(),
                au05BatteryPct,gLightsLoaded,installedCount);
         BOOL pass=mtlOk&&axOk&&(!au05IsConnected()||!au05IsMicLinked()||(au05BatteryPct>=0&&gLightsLoaded));

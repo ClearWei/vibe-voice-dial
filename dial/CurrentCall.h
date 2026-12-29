@@ -110,6 +110,18 @@ static void currentInput(Call c,Input key,double beganRead){
         display([NSString stringWithFormat:@"%@ · %@，未操作",name,why]);return;
     }
     clearSession();
+    // Remember frontmost app so muting/hanging up a background call can seamlessly return focus once verified.
+    NSRunningApplication *prevApp=NSWorkspace.sharedWorkspace.frontmostApplication;
+    pid_t targetPid=0;
+    AXUIElementGetPid((__bridge AXUIElementRef)button,&targetPid);
+    void (^restorePrevApp)(void)=^{
+        if(prevApp&&!prevApp.terminated&&prevApp.processIdentifier!=targetPid&&prevApp.processIdentifier!=getpid()){
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+            [prevApp activateWithOptions:NSApplicationActivateIgnoringOtherApps];
+#pragma clang diagnostic pop
+        }
+    };
     // Instant HUD feedback before dispatching key/press so response feels immediate.
     display([name stringByAppendingString:action==HangUp?@" · 正在挂断…":action==Silence?@" · 静音":@" · 恢复麦克风"]);
     // ChatGPT/Codex (Aperitif Chromium), Antigravity (Electron), and Grok are web-rendered apps where
@@ -140,8 +152,7 @@ static void currentInput(Call c,Input key,double beganRead){
     state.retryAfter=guardUntil;
     double ticket=guardUntil;
     if(!sent){display([name stringByAppendingString:@" · 控件未响应，请在助手内操作"]);return;}
-    if(action==HangUp)clearCachedCall();
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,120*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,150*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
         if(ticket!=guardUntil||watch||state.visible)return;
         // Fast check on the exact handle first (~2ms) before falling back to full probe.
         if(action!=HangUp&&cachedCall==c&&cachedMic&&[w isEqual:cachedWindow]){
@@ -151,6 +162,7 @@ static void currentInput(Call c,Input key,double beganRead){
                 guardUntil=now()+.06;
                 logEvent([NSString stringWithFormat:@"current doneInstant c=%d act=%d",c,action]);
                 display([NSString stringWithFormat:@"%@ · %@",name,action==Silence?@"麦克风已静音":@"麦克风已恢复"]);
+                restorePrevApp();
                 return;
             }
         }
@@ -164,6 +176,7 @@ static void currentInput(Call c,Input key,double beganRead){
             logEvent([NSString stringWithFormat:@"current doneFast c=%d act=%d",c,action]);
             display([NSString stringWithFormat:@"%@ · %@",name,
                      action==HangUp?@"已检测到空闲":action==Silence?@"麦克风已静音":@"麦克风已恢复"]);
+            restorePrevApp();
             return;
         }
         // Single fallback if Return did not flip state on Electron: try Space once.
@@ -172,7 +185,7 @@ static void currentInput(Call c,Input key,double beganRead){
             BOOL fb2=curBtn&&currentUsable(c,action,curBtn)&&focusAndSpaceElectron(curBtn);
             logEvent([NSString stringWithFormat:@"current electronSpaceFb=%d c=%d act=%d",fb2,c,action]);
             if(fb2){
-                dispatch_after(dispatch_time(DISPATCH_TIME_NOW,220*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
+                dispatch_after(dispatch_time(DISPATCH_TIME_NOW,240*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
                     if(ticket!=guardUntil||watch||state.visible)return;
                     Call after2=probe();
                     if(after2>=Codex)cacheLiveCall(after2);else clearCachedCall();
@@ -185,7 +198,7 @@ static void currentInput(Call c,Input key,double beganRead){
                         id proc=app(c==Codex?@"ChatGPT":names[c],&amb);
                         if(proc&&!amb&&curBtn2&&currentUsable(c,action,curBtn2)&&clickElectronButton(proc,curBtn2)){
                             logEvent([NSString stringWithFormat:@"current electronMouseFb=1 c=%d act=%d",c,action]);
-                            dispatch_after(dispatch_time(DISPATCH_TIME_NOW,220*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
+                            dispatch_after(dispatch_time(DISPATCH_TIME_NOW,240*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
                                 if(ticket!=guardUntil||watch||state.visible)return;
                                 Call after3=probe();
                                 if(after3>=Codex)cacheLiveCall(after3);else clearCachedCall();
@@ -196,6 +209,7 @@ static void currentInput(Call c,Input key,double beganRead){
                                     m3=action==Silence?@"麦克风已静音":@"麦克风已恢复";
                                 else m3=@"未确认静音状态，请查看助手";
                                 display([NSString stringWithFormat:@"%@ · %@",name,m3]);
+                                restorePrevApp();
                             });
                             return;
                         }
@@ -207,6 +221,7 @@ static void currentInput(Call c,Input key,double beganRead){
                         msg=action==Silence?@"麦克风已静音":@"麦克风已恢复";
                     else msg=@"未确认静音状态，请查看助手";
                     display([NSString stringWithFormat:@"%@ · %@",name,msg]);
+                    restorePrevApp();
                 });
                 return;
             }
@@ -222,6 +237,7 @@ static void currentInput(Call c,Input key,double beganRead){
                 msg=action==Silence?@"麦克风已静音":@"麦克风已恢复";
             else msg=@"未确认静音状态，请查看助手";
             display([NSString stringWithFormat:@"%@ · %@",name,msg]);
+            restorePrevApp();
         });
     });
 }

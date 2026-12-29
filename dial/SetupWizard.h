@@ -202,7 +202,7 @@ static void showSetupWizard(void) {
                                                  styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable
                                                    backing:NSBackingStoreBuffered
                                                      defer:NO];
-        gWizardWin.title = @"VibeVoice Dial v12.2 · 跨机环境与权限向导";
+        gWizardWin.title = @"VibeVoice Dial v12.3 · 跨机环境与权限向导";
         gWizardWin.releasedWhenClosed = NO;
         gWizardWin.level = NSFloatingWindowLevel;
         gWizardWin.delegate = gWizCtrl;
