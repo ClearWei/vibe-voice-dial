@@ -71,6 +71,16 @@ static id firstEnabledMatch(NSArray *elements,NSArray *labels){
     }
     return u;
 }
+static id lastEnabledMatch(NSArray *elements,NSArray *labels){
+    id u=unique(elements,labels);
+    if(u&&[ax(u,@"AXEnabled") isEqual:@YES])return u;
+    id found=nil;
+    for(id e in elements){
+        if(![ax(e,@"AXEnabled") isEqual:@YES])continue;
+        for(NSString *label in labels)if(named(e,label)){found=e;break;}
+    }
+    return found?:u;
+}
 #import "MuseLabels.h"
 static BOOL checkingMuseOffer,antigravityDenied;
 static Call scanCalls(void){
@@ -152,7 +162,7 @@ static Call scanCalls(void){
                 BOOL codex=[name isEqual:@"ChatGPT"]&&codexWindow(w,b);
                 if(codex){
                     sawCodexWin=YES;
-                    id cand=unique(b,codexStartLabels());
+                    id cand=lastEnabledMatch(b,codexStartLabels());
                     if(cand&&(!startControl||isPreferredWindow(w))){
                         startControl=cand;startWindow=w;
                     }
@@ -164,13 +174,14 @@ static Call scanCalls(void){
                     }
                 }
                 NSArray *baseEndLabels=@[@"停止语音聊天",@"Stop voice chat",@"结束语音聊天",@"End voice chat",
+                                         @"关闭语音聊天",@"關閉語音聊天",
                                          @"结束通话",@"取消语音通话",@"挂断",@"Hang up",@"End call",@"Cancel call",@"结束语音通话"];
                 NSArray *labels=[baseEndLabels arrayByAddingObjectsFromArray:agStopLabels()];
-                id end=agApp?firstEnabledMatch(b,agStopLabels()):unique(b,labels);
+                id end=agApp?firstEnabledMatch(b,agStopLabels()):(codex?lastEnabledMatch(b,codexStopLabels()):unique(b,labels));
                 if(!end)continue;
                 if(sky&&result==Skydive&&[w isEqual:liveWindow])continue;
                 Call matchedCall=Idle;
-                if(codex&&unique(@[end],codexStopLabels()))matchedCall=Codex;
+                if(codex&&lastEnabledMatch(@[end],codexStopLabels()))matchedCall=Codex;
                 else if([name isEqual:@"Grok"]&&(named(end,@"挂断")||named(end,@"Hang up")))matchedCall=Grok;
                 else if([name isEqual:@"Jarvis"]&&(has(b,@"Open Jarvis in Codex")||has(b,@"Open Jarvis in ChatGPT"))&&(named(end,@"End call")||named(end,@"Cancel call")))matchedCall=Jarvis;
                 else if(agApp&&firstEnabledMatch(@[end],agStopLabels()))matchedCall=Antigravity;
@@ -196,7 +207,8 @@ static Call scanCalls(void){
             [buttons(liveWindow) arrayByAddingObjectsFromArray:items(liveWindow,@"AXCheckBox")];
         NSArray *labels=[muteLabels(NO,result) arrayByAddingObjectsFromArray:muteLabels(YES,result)];
         NSArray *allMicLabels=[labels arrayByAddingObject:@"麦克风静音"];
-        liveMic=(result==Antigravity)?firstEnabledMatch(controls,allMicLabels):unique(controls,allMicLabels);
+        liveMic=(result==Antigravity)?firstEnabledMatch(controls,allMicLabels):
+                (result==Codex)?lastEnabledMatch(controls,allMicLabels):unique(controls,allMicLabels);
         if([liveMic isEqual:liveStop]||micState(liveMic)<0)liveMic=nil;
     }
     if(result!=Idle){startControl=startWindow=nil;agStartControl=agStartWindow=nil;}

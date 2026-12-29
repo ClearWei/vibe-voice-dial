@@ -219,13 +219,26 @@ int main(void) { @autoreleasepool {
     assert(probe() == Antigravity && liveStop == bAgCnEnd && liveMic == cAgCnMic && micState(liveMic) == 0);
     [gFakeProcs removeAllObjects];
 
-    // 14. Chinese ChatGPT UI ("开启语音聊天" / "关闭语音聊天")
+    // 14. Chinese ChatGPT UI ("开启语音聊天") even if sidebar has a chat named "开始语音"
     FakeNode *wGptCn = winWith(@"ChatGPT", YES, @[]);
+    FakeNode *bGptSidebar = btn(wGptCn, @"开始语音", @"开始语音", nil);
     FakeNode *bGptCnStart = btn(wGptCn, @"开启语音聊天", @"开启语音聊天", nil);
-    wGptCn[@"AXChildren"] = @[bGptCnStart];
+    wGptCn[@"AXChildren"] = @[bGptSidebar, bGptCnStart];
     gFakeProcs[@"ChatGPT"] = @[@{@"AXWindows": @[wGptCn]}];
     assert(probe() == Idle && startControl == bGptCnStart && codexInAgentTabOnly == NO);
+    [gFakeProcs removeAllObjects];
 
-    printf("CROSS_MAC_6APP_TESTS_PASSED (14/14)\n");
+    // 15. Chinese ChatGPT active voice call ("停止语音聊天" + "将麦克风静音" / "取消麦克风静音")
+    FakeNode *wGptCall = winWith(@"ChatGPT", YES, @[]);
+    FakeNode *bGptStop = btn(wGptCall, @"停止语音聊天", @"停止语音聊天", nil);
+    FakeNode *bGptMute = btn(wGptCall, @"将麦克风静音", @"将麦克风静音", nil);
+    wGptCall[@"AXChildren"] = @[bGptStop, bGptMute];
+    gFakeProcs[@"ChatGPT"] = @[@{@"AXWindows": @[wGptCall]}];
+    assert(probe() == Codex && liveStop == bGptStop && liveMic == bGptMute && micState(liveMic) == 0);
+    bGptMute[@"AXTitle"] = @"取消麦克风静音";
+    bGptMute[@"AXDescription"] = @"取消麦克风静音";
+    assert(probe() == Codex && liveMic == bGptMute && micState(liveMic) == 1);
+
+    printf("CROSS_MAC_6APP_TESTS_PASSED (15/15)\n");
     return 0;
 }}

@@ -12,6 +12,7 @@ static NSTimer *breathWatchTimer=nil;
 static BOOL fastVerifyCachedCall(void);
 static BOOL focusAndReturnElectron(id button);
 static BOOL focusAndSpaceElectron(id button);
+static BOOL clickElectronButton(id proc,id button);
 static void cacheLiveCall(Call c);
 static void watchMuseAutoConfirm(void);
 static void activateSkydiveVoice(void);
@@ -34,9 +35,17 @@ static id jarvisChat(void);
 static id jarvisChatCallButton(id window);
 static id jarvisDot(id spot);
 static NSArray *jarvisControls(id window);
+static BOOL hasAXPressAction(id btn){
+    if(!btn)return NO;
+    CFArrayRef acts=NULL;
+    if(AXUIElementCopyActionNames((__bridge AXUIElementRef)btn,&acts)!=kAXErrorSuccess||!acts)return NO;
+    NSArray *list=CFBridgingRelease(acts);
+    return [list containsObject:(__bridge NSString *)kAXPressAction];
+}
 static BOOL pressStartButtonNative(id btn){
     if(!btn||![ax(btn,@"AXEnabled") isEqual:@YES])return NO;
-    if(AXUIElementPerformAction((__bridge AXUIElementRef)btn,kAXPressAction)==kAXErrorSuccess)return YES;
+    // Chromium/Aperitif apps (e.g. ChatGPT/Codex) omit AXPress from AXActions yet return kAXErrorSuccess as a silent no-op!
+    if(hasAXPressAction(btn)&&AXUIElementPerformAction((__bridge AXUIElementRef)btn,kAXPressAction)==kAXErrorSuccess)return YES;
     return focusAndReturnElectron(btn)||focusAndSpaceElectron(btn);
 }
 static BOOL startGrokNative(void){
@@ -200,66 +209,82 @@ static BOOL startJarvisNative(void){
     (void)t;
     return YES;
 }
+static BOOL triggerCodexButton(id btn,BOOL preferSpace){
+    if(!btn||![ax(btn,@"AXEnabled") isEqual:@YES])return NO;
+    BOOL ok=preferSpace?focusAndSpaceElectron(btn):focusAndReturnElectron(btn);
+    if(!ok)ok=preferSpace?focusAndReturnElectron(btn):focusAndSpaceElectron(btn);
+    if(!ok&&hasAXPressAction(btn))ok=(AXUIElementPerformAction((__bridge AXUIElementRef)btn,kAXPressAction)==kAXErrorSuccess);
+    return ok;
+}
+static BOOL triggerCodexNewChatMenu(id proc){
+    if(!proc)return NO;
+    for(id mi in items(ax(proc,@"AXMenuBar"),@"AXMenuItem")){
+        if(named(mi,@"新聊天")||named(mi,@"New Chat")||named(mi,@"新建窗口")||named(mi,@"New Window")){
+            if([ax(mi,@"AXEnabled") isEqual:@YES]){
+                if(AXUIElementPerformAction((__bridge AXUIElementRef)mi,kAXPressAction)==kAXErrorSuccess)return YES;
+            }
+        }
+    }
+    return NO;
+}
 static BOOL startCodexNative(void){
     NSURL *u=resolveAppURL(@"ChatGPT");
     if(!u){display(@"本机未安装 ChatGPT / Codex");return NO;}
-    Call initial=probe();
-    if(initial==Idle&&startControl&&[ax(startControl,@"AXEnabled") isEqual:@YES]){
-        BOOL ok=pressStartButtonNative(startControl);
-        if(ok){
-            display(@"Codex · 已发起语音");
-            dispatch_after(dispatch_time(DISPATCH_TIME_NOW,650*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
-                Call live=probe();if(live>=Codex)cacheLiveCall(live);
-            });
-            return YES;
-        }
-    }
     [NSWorkspace.sharedWorkspace openURL:u];
     display(@"Codex · 正在启动语音…");
+    logEvent(@"Codex start begin");
     __block int tries=0;
-    __block BOOL openedNewWin=NO;
+    __block BOOL openedNewChat=NO;
+    __block BOOL clickedOnce=NO;
+    __block BOOL triedSpaceFb=NO;
     NSTimer *t=[NSTimer scheduledTimerWithTimeInterval:0.35 repeats:YES block:^(NSTimer *timer){
-        if(++tries>24){
+        if(++tries>26){
             [timer invalidate];
-            display(codexInAgentTabOnly?@"ChatGPT 当前在 Codex 编程页，请切到聊天页再呼叫":@"未找到 ChatGPT / Codex 语音按钮，请查看主窗口");
+            logEvent([NSString stringWithFormat:@"Codex start timeout clicked=%d newChat=%d agentOnly=%d",clickedOnce,openedNewChat,codexInAgentTabOnly]);
+            display(@"未找到 ChatGPT / Codex 语音按钮，请查看主窗口");
             return;
         }
         Call cur=probe();
         if(cur==Codex){
             [timer invalidate];
             cacheLiveCall(Codex);
+            logEvent([NSString stringWithFormat:@"Codex voice active tries=%d clicked=%d spaceFb=%d",tries,clickedOnce,triedSpaceFb]);
             display(@"Codex · 已进入语音聊天");
             return;
         }
         if(cur==Idle&&startControl&&[ax(startControl,@"AXEnabled") isEqual:@YES]){
-            [timer invalidate];
-            BOOL ok=pressStartButtonNative(startControl);
-            display(ok?@"Codex · 已发起语音":@"Codex · 语音键未响应");
-            if(ok){
-                dispatch_after(dispatch_time(DISPATCH_TIME_NOW,650*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
-                    Call live=probe();if(live>=Codex)cacheLiveCall(live);
-                });
+            if(!clickedOnce){
+                clickedOnce=YES;
+                BOOL ok=triggerCodexButton(startControl,NO);
+                logEvent([NSString stringWithFormat:@"Codex startClick return=%d desc=[%@]",ok,ax(startControl,@"AXTitle")?:ax(startControl,@"AXDescription")?:@""]);
+                return;
+            }
+            if(!triedSpaceFb){
+                triedSpaceFb=YES;
+                BOOL ok=triggerCodexButton(startControl,YES);
+                logEvent([NSString stringWithFormat:@"Codex startClick spaceFb=%d",ok]);
+                return;
+            }
+            // Final fallback: direct verified mouse click at button center
+            BOOL amb=NO;
+            id proc=app(@"ChatGPT",&amb);
+            if(proc&&!amb){
+                BOOL mc=clickElectronButton(proc,startControl);
+                logEvent([NSString stringWithFormat:@"Codex startClick mouseFb=%d",mc]);
             }
             return;
         }
-        if(tries>=5&&codexInAgentTabOnly&&!startControl){
-            [timer invalidate];
-            display(@"ChatGPT 当前在 Codex 编程页，请切到普通聊天页再开启语音");
-            return;
-        }
-        BOOL amb=NO;
-        id proc=app(@"ChatGPT",&amb);
-        if(proc&&!openedNewWin){
-            NSArray *wins=ax(proc,@"AXWindows");
-            if(!wins||!wins.count){
-                openedNewWin=YES;
-                for(id mi in items(ax(proc,@"AXMenuBar"),@"AXMenuItem")){
-                    if(named(mi,@"新聊天")||named(mi,@"New Chat")||named(mi,@"新建窗口")||named(mi,@"New Window")){
-                        if([ax(mi,@"AXEnabled") isEqual:@YES]){
-                            AXUIElementPerformAction((__bridge AXUIElementRef)mi,kAXPressAction);
-                            break;
-                        }
-                    }
+        // If no voice button is visible (e.g. 0 windows, current Codex thread is actively streaming [停止], or draft text),
+        // open a fresh chat via File -> New Chat (leaves any running Codex task untouched in the sidebar!).
+        if(!openedNewChat&&tries>=2){
+            BOOL amb=NO;
+            id proc=app(@"ChatGPT",&amb);
+            if(proc&&!amb){
+                NSArray *wins=ax(proc,@"AXWindows");
+                if(!wins||!wins.count||tries>=3){
+                    openedNewChat=YES;
+                    BOOL mc=triggerCodexNewChatMenu(proc);
+                    logEvent([NSString stringWithFormat:@"Codex fallback NewChat menu=%d wins=%lu",mc,(unsigned long)wins.count]);
                 }
             }
         }
@@ -285,22 +310,38 @@ static BOOL focusAndKeyElectron(id button,CGKeyCode keyCode){
     if(AXUIElementGetPid((__bridge AXUIElementRef)button,&pid)!=kAXErrorSuccess||pid<=0)return NO;
     NSRunningApplication *owner=[NSRunningApplication runningApplicationWithProcessIdentifier:pid];
     if(!owner||owner.terminated)return NO;
-    if(!owner.active){
+    // Fast non-intrusive path: many Chromium/Aperitif windows (e.g. ChatGPT/Codex) accept AXFocused + CGEventPostToPid
+    // directly even when backgrounded, avoiding unnecessary focus steals or macOS LSUIElement activation throttling!
+    BOOL focused=[ax(button,@"AXFocused") boolValue];
+    if(!focused){
+        if(AXUIElementSetAttributeValue((__bridge AXUIElementRef)button,kAXFocusedAttribute,kCFBooleanTrue)==kAXErrorSuccess){
+            for(int i=0;i<10&&![ax(button,@"AXFocused") boolValue];i++)usleep(5000);
+            focused=[ax(button,@"AXFocused") boolValue];
+        }
+    }
+    if(!focused){
         id win=ax(button,@"AXWindow");
         if(win)AXUIElementPerformAction((__bridge AXUIElementRef)win,kAXRaiseAction);
-        [owner activateWithOptions:0];
-        for(int i=0;i<35&&!owner.active;i++)usleep(6000);
+        if(!owner.active){
+            AXUIElementRef appEl=AXUIElementCreateApplication(pid);
+            if(appEl){
+                AXUIElementSetAttributeValue(appEl,kAXFrontmostAttribute,kCFBooleanTrue);
+                CFRelease(appEl);
+            }
+            [owner activateWithOptions:0];
+            for(int i=0;i<25&&!owner.active;i++)usleep(6000);
+        }
+        if(owner.terminated)return NO;
+        if(AXUIElementSetAttributeValue((__bridge AXUIElementRef)button,kAXFocusedAttribute,kCFBooleanTrue)==kAXErrorSuccess){
+            for(int i=0;i<20&&![ax(button,@"AXFocused") boolValue];i++)usleep(5000);
+            focused=[ax(button,@"AXFocused") boolValue];
+        }
     }
-    if(!owner.active||owner.terminated)return NO;
-    if(![ax(button,@"AXFocused") boolValue]){
-        if(AXUIElementSetAttributeValue((__bridge AXUIElementRef)button,kAXFocusedAttribute,kCFBooleanTrue)!=kAXErrorSuccess)return NO;
-        for(int i=0;i<20&&![ax(button,@"AXFocused") boolValue];i++)usleep(5000);
-    }
-    if(![ax(button,@"AXFocused") boolValue]||!owner.active||owner.terminated)return NO;
+    if(!focused||owner.terminated)return NO;
     CGEventRef down=CGEventCreateKeyboardEvent(NULL,keyCode,true);
     CGEventRef up=CGEventCreateKeyboardEvent(NULL,keyCode,false);
     CGEventPostToPid(pid,down);
-    usleep(8000);
+    usleep(10000);
     CGEventPostToPid(pid,up);
     CFRelease(down);CFRelease(up);
     return YES;
@@ -329,7 +370,7 @@ static BOOL clickElectronButton(id proc,id button){
     id el=CFBridgingRelease(hit);
     BOOL matched=NO;
     for(int i=0;i<6&&el;i++,el=ax(el,@"AXParent"))if([el isEqual:button]){matched=YES;break;}
-    if(!matched||!owner.active||owner.terminated)return NO;
+    if(!matched||owner.terminated)return NO;
     for(int t=kCGEventLeftMouseDown;t<=kCGEventLeftMouseUp;t++){
         CGEventRef ev=CGEventCreateMouseEvent(NULL,t,pt,kCGMouseButtonLeft);
         CGEventSetIntegerValueField(ev,kCGMouseEventClickState,1);
@@ -789,17 +830,17 @@ static void installSignalWatchdog(void){
     [NSProcessInfo.processInfo disableSuddenTermination];
     [NSProcessInfo.processInfo disableAutomaticTermination:@"AU05 HID hardware driver"];
     installSignalWatchdog();
-    logEvent([NSString stringWithFormat:@"Dial v12.1 launched pid=%d",getpid()]);
+    logEvent([NSString stringWithFormat:@"Dial v12.2 launched pid=%d",getpid()]);
     BOOL noTakeover=[NSProcessInfo.processInfo.arguments containsObject:@"--no-hid-takeover"];
     BOOL forceWizard=[NSProcessInfo.processInfo.arguments containsObject:@"--wizard"];
     initGlobalHotKeyFromDefaults();
     au05StartHID(noTakeover);
     gStatusItem=[NSStatusBar.systemStatusBar statusItemWithLength:NSVariableStatusItemLength];
     gStatusItem.button.title=@"✦";
-    gStatusItem.button.toolTip=@"VibeVoice Dial v12.1";
+    gStatusItem.button.toolTip=@"VibeVoice Dial v12.2";
     NSMenu *m=[NSMenu new];
     m.delegate=self;
-    NSMenuItem *hdr=[[NSMenuItem alloc] initWithTitle:@"VibeVoice Dial v12.1（全兼容自愈版）" action:nil keyEquivalent:@""];
+    NSMenuItem *hdr=[[NSMenuItem alloc] initWithTitle:@"VibeVoice Dial v12.2（全兼容自愈版）" action:nil keyEquivalent:@""];
     hdr.enabled=NO;[m addItem:hdr];
     gStatusLine=[[NSMenuItem alloc] initWithTitle:@"AU05: 探测中…" action:nil keyEquivalent:@""];
     gStatusLine.enabled=NO;[m addItem:gStatusLine];
@@ -1007,7 +1048,7 @@ int main(int argc,char **argv){@autoreleasepool{
         CFRunLoopRunInMode(kCFRunLoopDefaultMode,1.6,false);
         int installedCount=0;
         for(NSString *k in appKeys)if(resolveAppURL(k))installedCount++;
-        printf("version=12.1 metal=%d trusted=%d hidConnected=%d micLinked=%d studioRunning=%d studioBlocking=%d battery=%d lightsLoaded=%d installedApps=%d/6\n",
+        printf("version=12.2 metal=%d trusted=%d hidConnected=%d micLinked=%d studioRunning=%d studioBlocking=%d battery=%d lightsLoaded=%d installedApps=%d/6\n",
                mtlOk,axOk,au05IsConnected(),au05IsMicLinked(),au05UlanziStudioRunning(),au05StudioBlockingWithoutProfile(),
                au05BatteryPct,gLightsLoaded,installedCount);
         BOOL pass=mtlOk&&axOk&&(!au05IsConnected()||!au05IsMicLinked()||(au05BatteryPct>=0&&gLightsLoaded));

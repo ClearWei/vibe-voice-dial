@@ -78,7 +78,8 @@ static BOOL fastVerifyCachedCall(void){
         NSArray *controls=[b arrayByAddingObjectsFromArray:chk];
         NSArray *labels=[muteLabels(NO,cachedCall) arrayByAddingObjectsFromArray:muteLabels(YES,cachedCall)];
         NSArray *allMicLabels=[labels arrayByAddingObject:@"麦克风静音"];
-        liveMic=(cachedCall==Antigravity)?firstEnabledMatch(controls,allMicLabels):unique(controls,allMicLabels);
+        liveMic=(cachedCall==Antigravity)?firstEnabledMatch(controls,allMicLabels):
+                (cachedCall==Codex)?lastEnabledMatch(controls,allMicLabels):unique(controls,allMicLabels);
         if([liveMic isEqual:liveStop]||micState(liveMic)<0)liveMic=nil;
         cachedMic=liveMic;
     }
@@ -111,7 +112,9 @@ static void currentInput(Call c,Input key,double beganRead){
     clearSession();
     // Instant HUD feedback before dispatching key/press so response feels immediate.
     display([name stringByAppendingString:action==HangUp?@" · 正在挂断…":action==Silence?@" · 静音":@" · 恢复麦克风"]);
-    BOOL directElectron=(c==Antigravity||c==Grok);
+    // ChatGPT/Codex (Aperitif Chromium), Antigravity (Electron), and Grok are web-rendered apps where
+    // AXUIElementPerformAction(kAXPressAction) often returns kAXErrorSuccess as a silent no-op!
+    BOOL directElectron=(c==Codex||c==Antigravity||c==Grok);
     BOOL sent=NO;
     if(c==Grok&&action==HangUp){
         sent=focusAndReturnElectron(liveStop);
@@ -122,17 +125,16 @@ static void currentInput(Call c,Input key,double beganRead){
     }else if(directElectron){
         sent=focusAndReturnElectron(button);
         if(!sent)sent=focusAndSpaceElectron(button);
+        if(!sent&&hasAXPressAction(button))sent=AXUIElementPerformAction((__bridge AXUIElementRef)button,kAXPressAction)==kAXErrorSuccess;
         logEvent([NSString stringWithFormat:@"current fastElectron c=%d act=%d sent=%d micDesc=[%@]",
-                  c,action,sent,ax(button,@"AXDescription")?:@""]);
+                  c,action,sent,ax(button,@"AXTitle")?:ax(button,@"AXDescription")?:@""]);
     }else{
-        sent=AXUIElementPerformAction((__bridge AXUIElementRef)button,kAXPressAction)==kAXErrorSuccess;
-        if(!sent&&c==Codex){
-            sent=focusAndReturnElectron(button)||focusAndSpaceElectron(button);
-        }
+        sent=hasAXPressAction(button)&&AXUIElementPerformAction((__bridge AXUIElementRef)button,kAXPressAction)==kAXErrorSuccess;
+        if(!sent)sent=focusAndReturnElectron(button)||focusAndSpaceElectron(button);
         if(!sent&&action==HangUp&&c==Skydive)sent=launch(@"Skydive-stop.app");
         if(!sent&&action==HangUp&&c==Muse)sent=launch(@"Muse-stop.app");
         logEvent([NSString stringWithFormat:@"current c=%d act=%d axPress=%d micDesc=[%@]",
-                  c,action,sent,ax(button,@"AXDescription")?:@""]);
+                  c,action,sent,ax(button,@"AXTitle")?:ax(button,@"AXDescription")?:@""]);
     }
     guardUntil=now()+.22;
     state.retryAfter=guardUntil;
@@ -174,6 +176,30 @@ static void currentInput(Call c,Input key,double beganRead){
                     if(ticket!=guardUntil||watch||state.visible)return;
                     Call after2=probe();
                     if(after2>=Codex)cacheLiveCall(after2);else clearCachedCall();
+                    BOOL done2=action==HangUp?(after2==Idle):
+                        (after2==c&&[w isEqual:liveWindow]&&[stop isEqual:liveStop]&&
+                         micState(liveMic)==(action==Silence?1:0)&&!readFailed);
+                    if(!done2&&after2==c&&[w isEqual:liveWindow]){
+                        id curBtn2=currentButton(c,action);
+                        BOOL amb=NO;
+                        id proc=app(c==Codex?@"ChatGPT":names[c],&amb);
+                        if(proc&&!amb&&curBtn2&&currentUsable(c,action,curBtn2)&&clickElectronButton(proc,curBtn2)){
+                            logEvent([NSString stringWithFormat:@"current electronMouseFb=1 c=%d act=%d",c,action]);
+                            dispatch_after(dispatch_time(DISPATCH_TIME_NOW,220*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
+                                if(ticket!=guardUntil||watch||state.visible)return;
+                                Call after3=probe();
+                                if(after3>=Codex)cacheLiveCall(after3);else clearCachedCall();
+                                NSString *m3;
+                                if(action==HangUp)m3=after3==Idle?@"已检测到空闲":@"未确认挂断，请查看助手";
+                                else if(after3==c&&[w isEqual:liveWindow]&&[stop isEqual:liveStop]&&
+                                        micState(liveMic)==(action==Silence?1:0)&&!readFailed)
+                                    m3=action==Silence?@"麦克风已静音":@"麦克风已恢复";
+                                else m3=@"未确认静音状态，请查看助手";
+                                display([NSString stringWithFormat:@"%@ · %@",name,m3]);
+                            });
+                            return;
+                        }
+                    }
                     NSString *msg;
                     if(action==HangUp)msg=after2==Idle?@"已检测到空闲":@"未确认挂断，请查看助手";
                     else if(after2==c&&[w isEqual:liveWindow]&&[stop isEqual:liveStop]&&
