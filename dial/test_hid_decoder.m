@@ -180,6 +180,27 @@ int main(void) { @autoreleasepool {
     assert(gHidTakenOver == YES);
     assert(gEvents.count == 1 && gEvents[0].intValue == Push);
 
-    printf("HID_DECODER_TESTS_PASSED (14/14)\n");
+    // 15. Idle knob work_time clamps legacy 255 ("always on") back to 10s auto-off
+    gOrigKnobWorkTime = 255;
+    assert(au05IdleKnobWorkTime() == 10);
+    gOrigKnobWorkTime = 0;
+    assert(au05IdleKnobWorkTime() == 10);
+    gOrigKnobWorkTime = 15;
+    assert(au05IdleKnobWorkTime() == 15);
+
+    // 16. Standby notice (0x8B 0x0D 0x01) marks device sleeping (gHidMicLinked=NO) & wake (0x8B 0x0D 0x00) restores link + takeover
+    gHidMicLinked = YES;
+    gHidAuthed = YES;
+    gHidNoTakeoverFlag = NO;
+    gHidTakenOver = YES;
+    gActiveBtnMask = 1 << 3;
+    uint8_t enterStandby[64] = {0x8B, 0x0D, 0x01};
+    injectReport(enterStandby);
+    assert(gHidMicLinked == NO && gActiveBtnMask == 0);
+    uint8_t exitStandby[64] = {0x8B, 0x0D, 0x00};
+    injectReport(exitStandby);
+    assert(gHidMicLinked == YES && gHidTakenOver == YES);
+
+    printf("HID_DECODER_TESTS_PASSED (16/16)\n");
     return 0;
 }}

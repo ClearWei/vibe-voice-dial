@@ -819,7 +819,7 @@ static void updateStatusMenu(void){
     if(au05StudioBlockingWithoutProfile()){
         gStatusLine.title=@"AU05: ⚠️ 被 Ulanzi Studio 占用（无圆盘配置）";
     }else{
-        NSString *mode=au05IsStandalone()?@"独立直连":au05IsConnected()?@"兼容 Ulanzi":@"未插接收器";
+        NSString *mode=!au05IsConnected()?@"未插接收器":!au05IsMicLinked()?@"自动休眠中（按键唤醒）":au05IsStandalone()?@"独立直连":@"兼容 Ulanzi";
         if(au05BatteryPct>=0){
             gStatusLine.title=[NSString stringWithFormat:@"AU05: %@ · %@%d%%",mode,au05Charging?@"充电 ":@"",au05BatteryPct];
         }else{
@@ -872,17 +872,17 @@ static void installSignalWatchdog(void){
     [NSProcessInfo.processInfo disableSuddenTermination];
     [NSProcessInfo.processInfo disableAutomaticTermination:@"AU05 HID hardware driver"];
     installSignalWatchdog();
-    logEvent([NSString stringWithFormat:@"Dial v12.3 launched pid=%d",getpid()]);
+    logEvent([NSString stringWithFormat:@"Dial v12.4 launched pid=%d",getpid()]);
     BOOL noTakeover=[NSProcessInfo.processInfo.arguments containsObject:@"--no-hid-takeover"];
     BOOL forceWizard=[NSProcessInfo.processInfo.arguments containsObject:@"--wizard"];
     initGlobalHotKeyFromDefaults();
     au05StartHID(noTakeover);
     gStatusItem=[NSStatusBar.systemStatusBar statusItemWithLength:NSVariableStatusItemLength];
     gStatusItem.button.title=@"✦";
-    gStatusItem.button.toolTip=@"VibeVoice Dial v12.3";
+    gStatusItem.button.toolTip=@"VibeVoice Dial v12.4";
     NSMenu *m=[NSMenu new];
     m.delegate=self;
-    NSMenuItem *hdr=[[NSMenuItem alloc] initWithTitle:@"VibeVoice Dial v12.3（全兼容自愈版）" action:nil keyEquivalent:@""];
+    NSMenuItem *hdr=[[NSMenuItem alloc] initWithTitle:@"VibeVoice Dial v12.4（全兼容省电自愈版）" action:nil keyEquivalent:@""];
     hdr.enabled=NO;[m addItem:hdr];
     gStatusLine=[[NSMenuItem alloc] initWithTitle:@"AU05: 探测中…" action:nil keyEquivalent:@""];
     gStatusLine.enabled=NO;[m addItem:gStatusLine];
@@ -1090,7 +1090,7 @@ int main(int argc,char **argv){@autoreleasepool{
         CFRunLoopRunInMode(kCFRunLoopDefaultMode,1.6,false);
         int installedCount=0;
         for(NSString *k in appKeys)if(resolveAppURL(k))installedCount++;
-        printf("version=12.3 metal=%d trusted=%d hidConnected=%d micLinked=%d studioRunning=%d studioBlocking=%d battery=%d lightsLoaded=%d installedApps=%d/6\n",
+        printf("version=12.4 metal=%d trusted=%d hidConnected=%d micLinked=%d studioRunning=%d studioBlocking=%d battery=%d lightsLoaded=%d installedApps=%d/6\n",
                mtlOk,axOk,au05IsConnected(),au05IsMicLinked(),au05UlanziStudioRunning(),au05StudioBlockingWithoutProfile(),
                au05BatteryPct,gLightsLoaded,installedCount);
         BOOL pass=mtlOk&&axOk&&(!au05IsConnected()||!au05IsMicLinked()||(au05BatteryPct>=0&&gLightsLoaded));

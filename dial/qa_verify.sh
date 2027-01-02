@@ -16,20 +16,20 @@ clang -O2 -Wall -Wno-unused-function -Wno-logical-op-parentheses -fobjc-arc -fra
 /tmp/vvd_test_state && gate_ok "State machine unit tests (test.m)" || gate_fail "test.m failed"
 
 clang -O2 -Wall -Wno-unused-function -Wno-logical-op-parentheses -fobjc-arc -framework Cocoa -framework IOKit "$SRC/test_hid_decoder.m" -o /tmp/vvd_test_hid
-/tmp/vvd_test_hid && gate_ok "AU05 HID protocol + Ulanzi conflict + self-healing takeover tests (14/14)" || gate_fail "test_hid_decoder.m failed"
+/tmp/vvd_test_hid && gate_ok "AU05 HID protocol + standby/sleep + self-healing takeover tests (16/16)" || gate_fail "test_hid_decoder.m failed"
 
 clang -O2 -Wall -Wno-unused-function -Wno-logical-op-parentheses -fobjc-arc -framework Foundation "$SRC/test_cross_mac_compat.m" -o /tmp/vvd_test_compat
 /tmp/vvd_test_compat && gate_ok "Cross-Mac 6-assistant multi-window/zh-CN/Dot tests (15/15)" || gate_fail "test_cross_mac_compat.m failed"
 
-echo "=== GATE 2: Universal 2 Fat Binary (arm64 + x86_64) Build, Codesign & Install v12.3 ==="
-BUILD_DIR="/tmp/vvd_build_v123"
+echo "=== GATE 2: Universal 2 Fat Binary (arm64 + x86_64) Build, Codesign & Install v12.4 ==="
+BUILD_DIR="/tmp/vvd_build_v124"
 rm -rf "$BUILD_DIR"
 mkdir -p "$BUILD_DIR/VibeVoice Dial.app/Contents/MacOS" "$BUILD_DIR/VibeVoice Dial.app/Contents/Resources"
 cp "$INSTALLED/Contents/Info.plist" "$BUILD_DIR/VibeVoice Dial.app/Contents/Info.plist"
 cp -R "$INSTALLED/Contents/Resources/." "$BUILD_DIR/VibeVoice Dial.app/Contents/Resources/" 2>/dev/null || true
-/usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString 12.3" "$BUILD_DIR/VibeVoice Dial.app/Contents/Info.plist" 2>/dev/null || \
-  /usr/libexec/PlistBuddy -c "Add :CFBundleShortVersionString string 12.3" "$BUILD_DIR/VibeVoice Dial.app/Contents/Info.plist"
-/usr/libexec/PlistBuddy -c "Set :CFBundleVersion 20" "$BUILD_DIR/VibeVoice Dial.app/Contents/Info.plist"
+/usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString 12.4" "$BUILD_DIR/VibeVoice Dial.app/Contents/Info.plist" 2>/dev/null || \
+  /usr/libexec/PlistBuddy -c "Add :CFBundleShortVersionString string 12.4" "$BUILD_DIR/VibeVoice Dial.app/Contents/Info.plist"
+/usr/libexec/PlistBuddy -c "Set :CFBundleVersion 21" "$BUILD_DIR/VibeVoice Dial.app/Contents/Info.plist"
 
 clang -arch arm64 -arch x86_64 -O2 -Wall -Werror=implicit-function-declaration -Wno-unused-function -Wno-logical-op-parentheses \
   -fobjc-arc -framework Cocoa -framework CoreAudio -framework Metal -framework QuartzCore -framework IOKit -framework Carbon \
@@ -69,7 +69,7 @@ CNT2=$(echo "$PIDS2" | sed '/^$/d' | wc -l | tr -d ' ')
 echo "=== GATE 4: Built-in --selftest, --check & Live 6-App Audit ==="
 SELFTEST_OUT=$("$BIN" --selftest)
 echo "  --selftest: $SELFTEST_OUT"
-echo "$SELFTEST_OUT" | grep -q "version=12.3 metal=1 trusted=1" || gate_fail "--selftest failed version/metal/trusted"
+echo "$SELFTEST_OUT" | grep -q "version=12.4 metal=1 trusted=1" || gate_fail "--selftest failed version/metal/trusted"
 echo "$SELFTEST_OUT" | grep -q "installedApps=6/6" || gate_fail "Expected installedApps=6/6 on this Mac"
 gate_ok "--selftest passed ($SELFTEST_OUT)"
 
